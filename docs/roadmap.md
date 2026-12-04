@@ -331,9 +331,8 @@ ns-3 cannot be installed with `pip`, so the backend ships as a container image, 
 5. **The validation:**
     - the XB005: UDP 0.26 pp over 226 streams;
     - the Phoenix: UDP 0.09 pp over 185 streams, Modbus 0.23 pp;
-    - the LS108GP: light-port loss 0.157 pp blind, against ADR-0017's 0.120. The 200 ms timeout moves it, and improves its Modbus polls from 0.65 to 0.54 pp.
+    - the LS108GP: light-port loss 0.157 pp blind, against ADR-0017's 0.120. The 200 ms timeout moves it, and improves its Modbus polls from 0.65 to 0.54 pp. The LS108GP keeps 200 ms with no refit: on the hardware its slow polls are TCP retransmissions at about 220 ms, and none waits 1 s.
 6. **Left open:**
-    - the LS108GP under the new timeout;
     - the XB005's pessimism for Modbus among dense UDP, +4 pp on average;
     - PAUSE;
     - TCP retransmission on SimPy and Rust;
