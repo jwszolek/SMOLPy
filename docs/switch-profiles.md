@@ -41,7 +41,7 @@ sw = net.switch(
 - **The drop state is the whole switch's** ([ADR-0016](adr/0016-switch-wide-drop-state.md)): two senders' loss runs overlap 96–97 %. It ends once the occupancy has fallen by 72 cells ([ADR-0017](adr/0017-drain-counted-net.md)).
 - **A light port is protected** far beyond its reserve while a heavy one is refused (ADR-0017 Part 2).
 - **Blind:** the light port's loss within 0.120 pp over the 21 cases of `2026-11-26_ciemno_mac`, the heavy port's within 0.086 pp; no Waveshare poll lost.
-- **On the testbed's scenario with `timeout=200`** (below) the light port's loss is within 0.157 pp, 0.037 pp worse, while its Modbus polls improve from 0.65 to 0.54 pp. The timeout alone moves it; the phase does not.
+- **On the testbed's scenario with `timeout=200`** (below) the light port's loss is within 0.157 pp, 0.037 pp worse, while its Modbus polls improve from 0.65 to 0.54 pp. The timeout alone moves it; the phase does not. The timeout stays 200 ms on this switch, with no refit: the hardware's slow polls are TCP retransmissions at about 220 ms, and none waits 1 s ([ADR-0018](adr/0018-three-switches.md), Validation).
 - **Known errors:** light frames of 5–6 cells in overload have loss runs that are too long (3.16 against 2.38); the largest error is 4.03 % against 3.33 %.
 
 ## Siemens SCALANCE XB005

@@ -517,12 +517,30 @@ poll rx -> pi1 register=0 count=4 rate=10 outstanding=1 timeout=200 phase=random
 - **The XB005's Modbus error is larger than §3's "+6 pp with two senders" where one CBR sender runs just above the port's rate.** At `c830`, 830/s at 10 Mb/s, the model loses 33–55 % of the responses where the hardware loses 13–18 %. The graft gives the same; the phase does not remove it.
 - **The Waveshare:** the model loses 9.0 % of its responses on the XB005, up to 54 % at `c830`, and 2.5 % on the Phoenix, against 0 on the hardware (§6).
 
+*The LS108GP's timeout, decided (2026-12-04):* **200 ms on this switch too, with no refit.**
+- **The hardware never waits 1 s on the LS108GP.** The table counts the Pis' Modbus polls on the testbed with a round trip of at least 200 ms, by its length in ms:
+
+| Campaign | Polls | ≥ 200 ms | 200–260 | 400–600 | 600–1 000 | ≥ 1 000 |
+|---|---|---|---|---|---|---|
+| LS108GP, `ciemno_mac` | 411 723 | 2.57 % | 10 055 | 459 | 47 | 0 |
+| LS108GP, `noc2_mac` | 4 419 834 | 1.69 % | 71 785 | 2 803 | 260 | 0 |
+| XB005, `jeden2` | 75 170 | 3.88 % | 2 502 | 324 | 85 | 0 |
+
+- **The cause is TCP's retransmission, as on the XB005.**
+    - The median of these polls is 221 ms on the LS108GP: TCP's first retransmission after its minimum RTO.
+    - Fewer than 5 % take longer than 260 ms, and none takes 1 s.
+    - In the same campaigns no Waveshare poll takes 200 ms.
+- **ADR-0017's 0.120 pp was fitted with `timeout=1000`.** That timeout silences a pair after a loss for longer than the hardware ever does, so part of that fit made up for it. A refit on `ciemno_mac` would end its use as a blind set.
+- **So the LS108GP keeps ADR-0017's parameters and gets `timeout=200`.**
+    - Its light-port loss of 0.157 pp is the stated cost of removing the error.
+    - The Pis' Modbus polls improve at the same time, from 0.65 to 0.54 pp and from 0.57 to 0.41 pp.
+
 ---
 
 ## Remaining (2026-12-04)
 
 - ~~**Build Parts 1 and 2** in SimPy, Rust and ns-3, with the tests above; write Parts 3 and 4.~~ Done (As built).
-- **The LS108GP under `timeout=200`:** its light-port loss is 0.037 pp worse than ADR-0017's, and its Modbus polls better. Whether to accept it, refit, or keep 1 000 ms for that switch is open.
+- ~~**The LS108GP under `timeout=200`:** its light-port loss is 0.037 pp worse than ADR-0017's, and its Modbus polls better. Whether to accept it, refit, or keep 1 000 ms for that switch is open.~~ Decided: 200 ms with no refit, since the hardware's slow polls are TCP retransmissions at about 220 ms and none waits 1 s (above).
 - **The XB005's Modbus error** stays as the model's stated error: +4 pp on average, +6 pp with two senders and up to +38 pp with one CBR sender just above the port's rate. No rule of the buffer tried removes it.
 - **PAUSE (802.3x)** and the sender's queue (`fq_codel`) are a candidate for a later ADR. With PAUSE the XB005 drops nothing, and the heavy sender loses its excess in its own queue.
 - **TCP retransmission on SimPy and Rust** is a candidate too. The poll timeout stands in for it.
