@@ -31,7 +31,7 @@ use crate::frames::{
     MODBUS_REQUEST_BYTES, MQTT_PUBACK_BYTES, PREAMBLE_SFD_BYTES, WIRE_OVERHEAD_BYTES,
 };
 use crate::frames::{pn_frame_size, PN_RT_PRIORITY};
-use crate::rng::{stream_seed, Rng};
+use crate::rng::{phase_ns, stream_seed, Rng};
 use crate::scenario::{Limit, Metric, NodeKind, Pattern, Scenario, Size};
 use crate::timebase::{self as tb, Instants, Q};
 use std::cmp::Reverse;
@@ -154,6 +154,8 @@ struct Account {
     /// refused in the switch's drop state, marked at its entry or at a
     /// misfit in it (ADR-0017)
     marked: bool,
+    /// room for a frame of this many bytes, 0 for none (ADR-0018)
+    fit_min: u64,
 }
 
 impl Account {
@@ -179,6 +181,7 @@ impl Account {
             drain: None,
             drain_start: 0,
             marked: false,
+            fit_min: 0,
         })
     }
 
@@ -190,8 +193,10 @@ impl Account {
         }
     }
 
+    /// Whether a frame fits its cap, tested for a frame of at least
+    /// `fit_min` bytes (ADR-0018).
     fn fits(&self, size: u64) -> bool {
-        self.held + self.units(size) <= self.limit
+        self.held + self.units(size.max(self.fit_min)) <= self.limit
     }
 
     /// Decide a frame: false if it is dropped, by tail drop or the drop
@@ -550,10 +555,11 @@ impl Switch {
     /// Whether a frame of *port* fits outside a drop state
     /// (`_Account.fits`): its cap, then its reserve or the pool (ADR-0015),
     /// and with a dynamic threshold, beyond its reserve, at most
-    /// R + α·(P − pool use) held after it (ADR-0017).
+    /// R + α·(P − pool use) held after it (ADR-0017); each for a frame of
+    /// at least `fit_min` bytes (ADR-0018).
     fn fits_ingress(&self, port: usize, size: u64) -> bool {
         let acc = &self.ingress[port];
-        let u = acc.units(size);
+        let u = acc.units(size.max(acc.fit_min));
         if !acc.fits(size) {
             return false;
         }
@@ -1602,6 +1608,24 @@ impl Engine {
     }
 }
 
+/// When a periodic source starts (`smolpy.model.streams.start_ns`): its
+/// delay, plus its phase if it is random (ADR-0018).
+fn start_ns(
+    delay_ms: Q,
+    random_phase: bool,
+    seed: u64,
+    id: &str,
+    period: Q,
+) -> Result<u64, String> {
+    let delay = tb::ms_to_ns(delay_ms)?;
+    if !random_phase {
+        return Ok(delay);
+    }
+    delay
+        .checked_add(phase_ns(seed, id, period))
+        .ok_or_else(|| format!("{id}: its delay and phase overflow"))
+}
+
 /// The flows of an end station, in statement order (ADR-0013), as the
 /// reference engine's `start_flows`.
 fn add_flows(
@@ -1619,7 +1643,6 @@ fn add_flows(
         }
         let dst = lookup(&flow.destination)?;
         let dst = station_mac[dst].ok_or("a flow goes to an end station")?;
-        let delay_ns = tb::ms_to_ns(flow.delay_ms)?;
         let period = tb::interval_ns(flow.rate)?;
         // source id: earlier flows between the same two ends
         let k = sc.flows[..n]
@@ -1627,6 +1650,7 @@ fn add_flows(
             .filter(|f| f.source == flow.source && f.destination == flow.destination)
             .count();
         let id = format!("flow:{}->{}#{k}", flow.source, flow.destination);
+        let delay_ns = start_ns(flow.delay_ms, flow.random_phase, sc.seed, &id, period)?;
         e.flows.push(FlowGen {
             src,
             dst,
@@ -1803,8 +1827,12 @@ pub fn run(sc: &Scenario) -> Result<Outcome, String> {
             buffer,
             cell,
             buffer_resume,
+            fit_min,
             ..
-        } => Account::new(buffer, cell, buffer_resume),
+        } => Account::new(buffer, cell, buffer_resume).map(|mut a| {
+            a.fit_min = fit_min.unwrap_or(0);
+            a
+        }),
         _ => None,
     };
     let accounted = |i: usize| {
@@ -1918,6 +1946,7 @@ pub fn run(sc: &Scenario) -> Result<Outcome, String> {
             pool_total,
             alpha,
             mark,
+            fit_min,
             ..
         } = node.kind
         {
@@ -1929,6 +1958,7 @@ pub fn run(sc: &Scenario) -> Result<Outcome, String> {
                 Limit::Cells(_) => Limit::Cells(u64::MAX / 2),
             }));
             if let Some(mut account) = Account::new(cap, cell, ingress_resume) {
+                account.fit_min = fit_min.unwrap_or(0);
                 let sw = &mut e.switches[role[i]];
                 if switch_drop {
                     // the ports have no drop state of their own (ADR-0016)
@@ -2069,7 +2099,12 @@ pub fn run(sc: &Scenario) -> Result<Outcome, String> {
                     add_flows(&mut e, sc, &node.name, src, chan, &station_mac, &lookup)?;
                     // then its MQTT publications and its Modbus polls, as the
                     // reference engine starts them
-                    for publish in sc.publishes.iter().filter(|p| p.source == node.name) {
+                    for (n, publish) in sc
+                        .publishes
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| p.source == node.name)
+                    {
                         let broker = lookup(&publish.broker)?;
                         let NodeKind::MqttBroker { mac } = &sc.nodes[broker].kind else {
                             return Err(format!(
@@ -2083,7 +2118,14 @@ pub fn run(sc: &Scenario) -> Result<Outcome, String> {
                             publish.payload,
                             publish.qos,
                         );
-                        let delay_ns = tb::ms_to_ns(publish.delay_ms)?;
+                        let k = sc.publishes[..n]
+                            .iter()
+                            .filter(|p| p.source == publish.source && p.broker == publish.broker)
+                            .count();
+                        let id = format!("publish:{}->{}#{k}", publish.source, publish.broker);
+                        let period = tb::interval_ns(publish.rate)?;
+                        let delay_ns =
+                            start_ns(publish.delay_ms, publish.random_phase, sc.seed, &id, period)?;
                         e.periodic.push(Periodic {
                             frame: Frame {
                                 mqtt: Mqtt {
@@ -2095,13 +2137,18 @@ pub fn run(sc: &Scenario) -> Result<Outcome, String> {
                             chan,
                             delay_ns,
                             delayed: false,
-                            instants: Instants::new(delay_ns, tb::interval_ns(publish.rate)?),
+                            instants: Instants::new(delay_ns, period),
                             requester: None,
                             transaction: None,
                         });
                         e.process(Proc::Periodic((e.periodic.len() - 1) as u32));
                     }
-                    for poll in sc.polls.iter().filter(|p| p.source == node.name) {
+                    for (n, poll) in sc
+                        .polls
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| p.source == node.name)
+                    {
                         let slave = lookup(&poll.slave)?;
                         let NodeKind::ModbusSlave { mac, unit } = &sc.nodes[slave].kind else {
                             return Err(format!(
@@ -2109,7 +2156,14 @@ pub fn run(sc: &Scenario) -> Result<Outcome, String> {
                                 poll.source, poll.slave
                             ));
                         };
-                        let delay_ns = tb::ms_to_ns(poll.delay_ms)?;
+                        let k = sc.polls[..n]
+                            .iter()
+                            .filter(|p| p.source == poll.source && p.slave == poll.slave)
+                            .count();
+                        let id = format!("poll:{}->{}#{k}", poll.source, poll.slave);
+                        let period = tb::interval_ns(poll.rate)?;
+                        let delay_ns =
+                            start_ns(poll.delay_ms, poll.random_phase, sc.seed, &id, period)?;
                         let slave_mac = intern(mac);
                         let s = e.slave_of[&slave_mac];
                         let transaction = if poll.one_in_flight {
@@ -2146,7 +2200,7 @@ pub fn run(sc: &Scenario) -> Result<Outcome, String> {
                             chan,
                             delay_ns,
                             delayed: false,
-                            instants: Instants::new(delay_ns, tb::interval_ns(poll.rate)?),
+                            instants: Instants::new(delay_ns, period),
                             requester: Some((a, s)),
                             transaction,
                         });

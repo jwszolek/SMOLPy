@@ -34,6 +34,7 @@ class SwitchDecl:
     ingress_pool_count: str | None = None  # excess | total (ADR-0017 Part 2)
     ingress_alpha: Any = None
     ingress_mark: Any = None
+    fit_min: Any = None  # bytes (ADR-0018)
 
 
 @dataclass
@@ -78,6 +79,7 @@ class FlowDecl:
     line: int
     batch: str = "1"
     priority: int = 0
+    phase: str | None = None  # zero | random (ADR-0018)
 
 
 @dataclass
@@ -90,6 +92,7 @@ class PublishDecl:
     qos: int
     delay_ms: float
     line: int
+    phase: str | None = None
 
 
 @dataclass
@@ -111,6 +114,7 @@ class PollDecl:
     outstanding: int | float | str | None  # 1, or None for unlimited; validated later
     timeout_ms: int | float | str | None  # ms, or None for no timeout
     line: int
+    phase: str | None = None
 
 
 @dataclass

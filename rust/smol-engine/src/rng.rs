@@ -13,10 +13,24 @@
 
 use sha2::{Digest, Sha256};
 
+use crate::timebase::Q;
+
 /// The stream seed of a traffic statement.
 pub fn stream_seed(run_seed: u64, source_id: &str) -> u64 {
     let digest = Sha256::digest(format!("{run_seed}:{source_id}").as_bytes());
     u64::from_be_bytes(digest[..8].try_into().unwrap())
+}
+
+/// A periodic source's phase φ ∈ [0, T) (ADR-0018 Part 2): the first 8
+/// bytes, big-endian, of SHA-256 of `"<run seed>:<source id>:phase"`, modulo
+/// T, its exact `period` rounded to ns, as `smolpy.model.streams.phase_ns`.
+pub fn phase_ns(run_seed: u64, source_id: &str, period: Q) -> u64 {
+    let t = period.round();
+    if t < 1 {
+        return 0;
+    }
+    let digest = Sha256::digest(format!("{run_seed}:{source_id}:phase").as_bytes());
+    (u64::from_be_bytes(digest[..8].try_into().unwrap()) as u128 % t) as u64
 }
 
 /// xoshiro256** (Blackman and Vigna), seeded through SplitMix64.
@@ -132,6 +146,16 @@ mod tests {
     fn stream_seed_is_a_sha256_prefix() {
         // the value of Model Semantics §6 and tests/test_semantics.py
         assert_eq!(stream_seed(42, "flow:a->b#0"), 5_297_917_812_165_586_412);
+    }
+
+    #[test]
+    fn the_phase_is_the_reference_engines() {
+        // smolpy.model.streams.phase_ns, the values of tests/test_phase.py
+        let rate = |r: u128| crate::timebase::interval_ns(Q::int(r)).unwrap();
+        assert_eq!(phase_ns(42, "flow:a->b#0", rate(830)), 20_447);
+        assert_eq!(phase_ns(42, "poll:rx->pi#0", rate(10)), 97_263_249);
+        assert_eq!(phase_ns(42, "flow:a->b#0", rate(3)), 192_574_390);
+        assert_eq!(phase_ns(42, "flow:a->b#0", Q::new(1, 2).unwrap()), 0);
     }
 
     #[test]

@@ -128,6 +128,7 @@ MAC_TABLES = ("learning", "topology")
 DROP_SCOPES = ("port", "switch")
 DRAIN_COUNTS = ("freed", "net")
 POOL_COUNTS = ("excess", "total")
+PHASES = ("zero", "random")
 PATTERNS = ("constant", "poisson", "bursty", "batch")
 MQTT_QOS = (0, 1)  # QoS 2 is not modelled
 MODBUS_MAX_REGISTERS = 125  # Read Holding Registers limit
@@ -256,6 +257,27 @@ def _check_switch_buffers(node: SwitchNode) -> None:
         raise _fail(node, "a limit in cells needs cell, the cell size in bytes")
     if cell is not None and not in_cells:
         raise _fail(node, "cell is the size of the cells of a limit in cells; no limit is in cells")
+    _check_fit_min(node)
+
+
+def _check_fit_min(node: SwitchNode) -> None:
+    """Room for a larger frame (ADR-0018 Part 1): bytes, on a switch with a
+    limit in bytes or cells."""
+    fit_min = node.fit_min
+    if fit_min is None:
+        return
+    if not _integer(fit_min) or fit_min < 1:
+        raise _fail(node, f"fit_min must be a whole number of bytes, at least 1, got {fit_min!r}")
+    units = {limit[1] for limit in (node.egress_limit, node.ingress_limit, node.pool_limit)
+             if limit is not None}  # fmt: skip
+    if not units:
+        raise _fail(node, "fit_min needs a limit: it is room in a buffer for a larger frame")
+    if units == {"frames"}:
+        raise _fail(
+            node,
+            "fit_min changes nothing on limits in frames, where every frame takes one;"
+            " give a limit in bytes or cells",
+        )
 
 
 def _check_pool(node: SwitchNode) -> None:
@@ -434,6 +456,17 @@ def check_traffic(t: TrafficSpec, nodes: Mapping[str, NodeSpec] | None = None) -
         _in_range(t, "outputs", t.outputs, 1, PN_MAX_IO_BYTES)
         _in_range(t, "hold", t.hold, 1, 255)
     _non_negative(t, "delay", getattr(t, "delay_ms", 0.0))
+    _check_phase(t)
+
+
+def _check_phase(t: TrafficSpec) -> None:
+    """ADR-0018 Part 2: a phase on a periodic source only."""
+    phase = getattr(t, "phase", None)
+    if phase is None:
+        return
+    _one_of(t, "phase", phase, PHASES)
+    if isinstance(t, Flow) and t.pattern != "constant" and phase == "random":
+        raise _fail(t, f"phase=random needs pattern 'constant': a {t.pattern} flow has no phase")
 
 
 def _check_outstanding(t: Poll) -> None:

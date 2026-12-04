@@ -421,3 +421,20 @@ Validated with no refitting, on the testbed's scenario with its Modbus polls, at
 - **Against the quick model with the same streams,** each stream's loss agrees within 2 standard errors in 29 of 38 comparisons. SMOLPy's heavy stream loses 0.03–0.18 points more where the light stream is CBR.
 
 The results are in `benchmarks/results/2026-11-26-1508-simpy-jaws-zbook-light-port.json`. `python -m benchmarks light-port-summary <file>` prints the tables.
+
+### Room for a larger frame, and a random phase
+
+`fit_min` admits a frame only if one of `fit_min` bytes would fit, and `phase=random` starts a constant flow, a poll or a publish at a phase drawn from the run's seed ([ADR-0018](adr/0018-three-switches.md), Parts 1 and 2). The engines apply the same rules:
+- **The capabilities** are `"fit_min"` and `"random_phase"`. A backend without them rejects the parameter.
+- **`fit_min`:** Rust and ns-3 give SimPy's results bit for bit, on egress buffers, ingress pools and with a resume level. The `switch` line of `smol-ns3` format 10 gains `<fit_min>`, 0 when unset.
+- **The phase** is computed from the seed and the source's id alone, by SHA-256, so every engine starts each source at the same instant. On ns-3 it is added to the delay written to the input, which needs no field there.
+    - Rust gives SimPy's results bit for bit with phased constant flows and polls.
+    - ns-3 does too for Ethernet with phased constant flows.
+    - Random draws are unchanged: the phase takes nothing from a source's stream.
+- **Without either parameter** every engine gives the earlier results, event counts and benchmark hashes.
+
+**Checked against the grafts they replace,** on SimPy:
+- **`fit_min`:** the scenario of `smolpy_faza.py`, with its seeds and phases, gives the graft's stored results exactly in all 26 cases of the XB005's small-frame campaigns (`srednie`, `male`).
+- **The phase:** the built phase and the graft's, each against the hardware, differ by at most 0.12 pp of UDP MAE and 0.41 pp of Modbus MAE per campaign. Over the XB005's campaigns the errors are 0.26 against 0.28 pp for UDP and 4.17 against 4.34 pp for Modbus; over the Phoenix's they are 0.09 against 0.11 pp for UDP and 0.23 against 0.22 pp for Modbus.
+
+The three switches' results on the testbed are in [Switch Profiles](switch-profiles.md).

@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 from collections import Counter
 
+from smolpy.model import timebase as tb
 from smolpy.model.scenario import Flow, Poll, ProfinetAR, Publish, Route, Scenario, TrafficSpec
 
 
@@ -48,3 +49,24 @@ def stream_seed(run_seed: int, source_id: str) -> int:
     """First 8 bytes, big-endian, of SHA-256 of ``"<run seed>:<source id>"``."""
     digest = hashlib.sha256(f"{run_seed}:{source_id}".encode()).digest()
     return int.from_bytes(digest[:8], "big")
+
+
+def phase_ns(run_seed: int, source_id: str, period: tb.Exact) -> int:
+    """A periodic source's phase φ ∈ [0, T) (ADR-0018 Part 2): the first 8
+    bytes, big-endian, of SHA-256 of ``"<run seed>:<source id>:phase"``,
+    modulo T, its exact *period* rounded to ns. It takes nothing from the
+    source's random stream."""
+    period_ns = tb.round_ns(period)
+    if period_ns < 1:
+        return 0
+    digest = hashlib.sha256(f"{run_seed}:{source_id}:phase".encode()).digest()
+    return int.from_bytes(digest[:8], "big") % period_ns
+
+
+def start_ns(t: Flow | Poll | Publish, run_seed: int, source_id: str) -> int:
+    """When a periodic source starts: its delay, plus its phase if it is
+    ``"random"`` (Model Semantics §6)."""
+    delay = tb.ms_to_ns(t.delay_ms)
+    if t.phase != "random":
+        return delay
+    return delay + phase_ns(run_seed, source_id, tb.interval_ns(t.rate))

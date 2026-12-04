@@ -56,6 +56,9 @@ _OMITTED_WHEN_UNSET = {
     "ingress_pool_count",
     "ingress_alpha",
     "ingress_mark",
+    # ADR-0018: room for a larger frame, and a random phase
+    "fit_min",
+    "phase",
     "outstanding",
     "timeout_ms",
 }
@@ -66,6 +69,7 @@ MacTableMode = Literal["learning", "topology"]
 DropScope = Literal["port", "switch"]
 DrainCount = Literal["freed", "net"]
 PoolCount = Literal["excess", "total"]
+Phase = Literal["zero", "random"]
 TrafficPattern = Literal["constant", "poisson", "bursty", "batch"]
 FrameSize = int | Literal["imix"]
 
@@ -114,7 +118,12 @@ class SwitchNode:
     taken before the frame. *ingress_mark* marks, at the entry of the state,
     the refused port and each port holding more than it, in the ingress
     unit; in the state a marked port is refused, and an unmarked one is
-    admitted if its frame fits, or else marked."""
+    admitted if its frame fits, or else marked.
+
+    With *fit_min*, in bytes, a frame fits an account only if a frame of
+    max(its size, *fit_min*) bytes would fit it: the cap, the reserve, the
+    pool and α are tested for the larger frame, which is then charged by its
+    own size (ADR-0018)."""
 
     kind: ClassVar[str] = "switch"
     name: str
@@ -141,6 +150,7 @@ class SwitchNode:
     ingress_pool_count: PoolCount | None = None
     ingress_alpha: float | None = None
     ingress_mark: int | None = None
+    fit_min: int | None = None
 
     @property
     def bounded(self) -> bool:
@@ -244,7 +254,9 @@ class Flow:
     stations (``sends``, ADR-0013).
 
     *rate* is the long-run average in frames/s, *size* bytes or ``"imix"``;
-    *batch* is set only for ``pattern="batch"``.
+    *batch* is set only for ``pattern="batch"``. A ``constant`` flow with
+    *phase* ``"random"`` starts a phase φ ∈ [0, T) after its delay, drawn
+    from the run's seed and its source id (ADR-0018); ``None`` is ``"zero"``.
     """
 
     kind: ClassVar[str] = "flow"
@@ -256,11 +268,14 @@ class Flow:
     delay_ms: float = 0.0
     batch: BatchSpec | None = None
     priority: int = 0
+    phase: Phase | None = None
 
 
 @dataclass(frozen=True)
 class Publish:
-    """MQTT PUBLISH messages to *broker* (``Adapter.publishes``); *rate* in msg/s."""
+    """MQTT PUBLISH messages to *broker* (``Adapter.publishes``); *rate* in msg/s.
+
+    *phase* as a constant :class:`Flow`'s (ADR-0018)."""
 
     kind: ClassVar[str] = "publish"
     source: str
@@ -270,6 +285,7 @@ class Publish:
     payload: int = 20
     qos: int = 0
     delay_ms: float = 0.0
+    phase: Phase | None = None
 
 
 @dataclass(frozen=True)
@@ -289,7 +305,7 @@ class Poll:
     *outstanding* is the number of requests the master keeps in flight: ``None``
     for any number (open loop) or 1, which skips a poll instant while a request
     is outstanding; *timeout_ms* is its response timeout, ``None`` for none
-    (ADR-0012)."""
+    (ADR-0012). *phase* as a constant :class:`Flow`'s (ADR-0018)."""
 
     kind: ClassVar[str] = "poll"
     source: str
@@ -300,6 +316,7 @@ class Poll:
     delay_ms: float = 0.0
     outstanding: int | None = None
     timeout_ms: float | None = None
+    phase: Phase | None = None
 
 
 @dataclass(frozen=True)

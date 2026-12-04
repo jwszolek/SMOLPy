@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from smolpy.profinet.device import ProfinetDevice
 
 TrafficPattern = Literal["constant", "poisson", "bursty", "batch"]
+Phase = Literal["zero", "random"]
 FrameSize = int | Literal["imix"]
 
 
@@ -31,6 +32,7 @@ class TrafficSpec:
         delay_ms: float = 0.0,
         batch: BatchSpec | None = None,
         priority: int = 0,
+        phase: Phase | None = None,
     ) -> None:
         self.destination = destination
         self.rate = rate  # frames/s (long-run average, also for "batch")
@@ -39,6 +41,7 @@ class TrafficSpec:
         self.delay_ms = delay_ms
         self.batch = batch  # group-size distribution, only for pattern="batch"
         self.priority = priority  # 802.1Q PCP 0-7
+        self.phase = phase  # "random": a phase per seed (ADR-0018)
 
 
 class MQTTSpec:
@@ -50,6 +53,7 @@ class MQTTSpec:
         payload_bytes: int,
         qos: int,
         delay_ms: float = 0.0,
+        phase: Phase | None = None,
     ) -> None:
         self.broker = broker
         self.topic = topic
@@ -57,6 +61,7 @@ class MQTTSpec:
         self.payload_bytes = payload_bytes
         self.qos = qos
         self.delay_ms = delay_ms
+        self.phase = phase
         self.frame_size: int = mqtt_publish_frame_size(topic, payload_bytes, qos)
 
 
@@ -70,6 +75,7 @@ class ModbusSpec:
         delay_ms: float = 0.0,
         outstanding: int | None = None,
         timeout_ms: float | None = None,
+        phase: Phase | None = None,
     ) -> None:
         self.slave = slave
         self.register = register
@@ -78,6 +84,7 @@ class ModbusSpec:
         self.delay_ms = delay_ms
         self.outstanding = outstanding  # None: any number of requests in flight
         self.timeout_ms = timeout_ms  # None: no response timeout
+        self.phase = phase
         # Frame sizes are part of the model: smolpy.model.frames.
         self.request_frame_size: int = MODBUS_REQUEST_BYTES
         self.response_frame_size: int = modbus_response_frame_size(count)
@@ -130,18 +137,23 @@ class Station(Node):
         delay_ms: float = 0.0,
         batch: int | str = 1,
         priority: int = 0,
+        phase: Phase | None = None,
     ) -> None:
         # batch: group size for pattern="batch" -- an int k, "geom:<mean>" or
         # "pareto:<shape>" (see smolpy.core.batch). rate stays the average
-        # number of frames per second.
+        # number of frames per second. phase="random" starts a constant flow
+        # a phase per seed after its delay (ADR-0018).
         spec = parse_batch(batch)
         # The default batch=1 means "not batched" for the other patterns.
         group = spec if pattern == "batch" or spec != parse_batch(1) else None
         self._check(
-            model.Flow(self.name, to.name, rate, size, pattern, delay_ms, group, priority), to
+            model.Flow(self.name, to.name, rate, size, pattern, delay_ms, group, priority, phase),
+            to,
         )
         self.traffic_specs.append(
-            TrafficSpec(to, rate, size, pattern, delay_ms, batch=group, priority=priority)
+            TrafficSpec(
+                to, rate, size, pattern, delay_ms, batch=group, priority=priority, phase=phase
+            )
         )
 
     def _flows(self) -> list[model.Flow]:
@@ -156,6 +168,7 @@ class Station(Node):
                 t.delay_ms,
                 t.batch,
                 t.priority,
+                t.phase,
             )
             for t in self.traffic_specs
         ]
@@ -184,9 +197,12 @@ class Adapter(Station):
         payload: int = 20,  # payload bytes
         qos: int = 0,
         delay_ms: float = 0.0,
+        phase: Phase | None = None,  # "random": a phase per seed (ADR-0018)
     ) -> None:
-        self._check(model.Publish(self.name, to.name, topic, rate, payload, qos, delay_ms), to)
-        self.mqtt_specs.append(MQTTSpec(to, topic, rate, payload, qos, delay_ms))
+        self._check(
+            model.Publish(self.name, to.name, topic, rate, payload, qos, delay_ms, phase), to
+        )
+        self.mqtt_specs.append(MQTTSpec(to, topic, rate, payload, qos, delay_ms, phase))
 
     def polls(
         self,
@@ -197,13 +213,14 @@ class Adapter(Station):
         delay_ms: float = 0.0,
         outstanding: int | None = None,  # 1: one request in flight (ADR-0012)
         timeout_ms: float | None = None,  # response timeout, with outstanding=1
+        phase: Phase | None = None,  # "random": a phase per seed (ADR-0018)
     ) -> None:
         poll = model.Poll(
-            self.name, slave.name, register, count, rate, delay_ms, outstanding, timeout_ms
+            self.name, slave.name, register, count, rate, delay_ms, outstanding, timeout_ms, phase
         )
         self._check(poll, slave)
         self.modbus_specs.append(
-            ModbusSpec(slave, register, count, rate, delay_ms, outstanding, timeout_ms)
+            ModbusSpec(slave, register, count, rate, delay_ms, outstanding, timeout_ms, phase)
         )
 
     def controls(

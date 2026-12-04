@@ -38,6 +38,7 @@ nav:
   - Execution Backends: backends.md
   - Scenario Model: scenario-model.md
   - Model Semantics: model-semantics.md
+  - Switch Profiles: switch-profiles.md
   - Dashboard: dashboard.md
   - Examples: examples.md
   - Benchmarks: benchmarks.md
@@ -60,6 +61,7 @@ nav:
       - ADR-0015 Shared Pool and Drain Resume: adr/0015-shared-pool-and-drain-resume.md
       - ADR-0016 Switch-Wide Drop State: adr/0016-switch-wide-drop-state.md
       - ADR-0017 Drain Counted Net and a Light Port: adr/0017-drain-counted-net.md
+      - ADR-0018 Three Switches: adr/0018-three-switches.md
 
 markdown_extensions:
   - admonition

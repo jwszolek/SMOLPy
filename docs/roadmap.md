@@ -320,6 +320,28 @@ ns-3 cannot be installed with `pip`, so the backend ships as a container image, 
 
 **Why.** On unequal loads a light port at 1 200/s loses 1/80 of what the heavy port loses, where ADR-0016 says the same. While it is protected, the switch's drop state lasts `T₀ / (1 − λ_light / μ)`, within 1 %.
 
+## Two more switches ([ADR-0018](adr/0018-three-switches.md))
+
+**Status: done.** Parts 1 and 2 are built on the three backends, Parts 3 and 4 are written, and the three switches are validated on the testbed with no refitting.
+
+1. **Part 1, `fit_min`: done.** A frame fits only if a frame of that size would fit, on every account of the switch, bit for bit on SimPy, Rust and ns-3 (`smol-ns3` format 10). The Siemens SCALANCE XB005 admits a frame only with room for one of 1 518 B. With the graft's seeds and phases the built rule gives the graft's results exactly.
+2. **Part 2, `phase=random`: done.** A phase per seed for constant flows, polls and publishes, from SHA-256 of the seed and the source's id, the same on every engine. The testbed's polls get `timeout=200`, TCP's minimum RTO. Together they remove a locked phase that lost 41.9 % of the Modbus responses where the hardware loses 2 %.
+3. **Part 3: done.** The parameters of the LS108GP, the XB005 and the Phoenix FL SWITCH SMCS 4TX-PN, with their evidence and errors, are in [Switch Profiles](switch-profiles.md), and `python -m benchmarks switches` checks them.
+4. **Part 4: done.** Model Semantics §4 says how to choose between an egress account with a resume level and a drop state for the whole switch. The Phoenix's hysteresis is on its egress port.
+5. **The validation:**
+    - the XB005: UDP 0.26 pp over 226 streams;
+    - the Phoenix: UDP 0.09 pp over 185 streams, Modbus 0.23 pp;
+    - the LS108GP: light-port loss 0.157 pp blind, against ADR-0017's 0.120. The 200 ms timeout moves it, and improves its Modbus polls from 0.65 to 0.54 pp.
+6. **Left open:**
+    - the LS108GP under the new timeout;
+    - the XB005's pessimism for Modbus among dense UDP, +4 pp on average;
+    - PAUSE;
+    - TCP retransmission on SimPy and Rust;
+    - the Waveshare's immunity;
+    - the `smolpy-engine-rs` floor, moved in a separate change once the engine is released.
+
+**Why.** ADR-0011 to ADR-0017 were checked on one switch. The XB005 and the Phoenix were each calibrated on burst tests alone and checked blind on streams. No switch's model carries over to another.
+
 ## Candidates (not yet scheduled)
 
 - PROFINET IRT / TSN scheduling.

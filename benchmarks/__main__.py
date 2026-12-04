@@ -21,6 +21,8 @@ python -m benchmarks switch-drop [--duration 60000] [--backend simpy rust ns3]
 python -m benchmarks switch-drop-summary benchmarks/results/<file>.json
 python -m benchmarks light-port [--duration 56000] [--seeds 1 2 3]
 python -m benchmarks light-port-summary benchmarks/results/<file>.json
+python -m benchmarks switches [--switch xb005 phoenix ls108gp] [--duration 60000] [--seeds 1 2 3]
+python -m benchmarks switches-summary benchmarks/results/<file>.json
 """
 
 from __future__ import annotations
@@ -32,7 +34,16 @@ import subprocess
 import sys
 from pathlib import Path
 
-from benchmarks import cells, closed_loop, ingress, light_port, loss, pool, switch_drop
+from benchmarks import (
+    cells,
+    closed_loop,
+    ingress,
+    light_port,
+    loss,
+    pool,
+    switch_drop,
+    switches,
+)
 from benchmarks.load import DURATION_MS, LOADS, run_load, summarize_load
 from benchmarks.runner import parse_size, run_batch, run_suite, size_label, summarize
 
@@ -192,6 +203,20 @@ def main() -> None:
     lp_summ = sub.add_parser("light-port-summary", help="markdown tables of a light-port file")
     lp_summ.add_argument("file", type=Path)
 
+    sws = sub.add_parser(
+        "switches", help="ADR-0018: three switches' documented parameters against the hardware"
+    )
+    sws.add_argument(
+        "--switch", nargs="+", default=list(switches.PROFILES), choices=list(switches.PROFILES)
+    )
+    sws.add_argument("--duration", type=float, default=switches.DURATION_MS, help="ms per run")
+    sws.add_argument("--seeds", type=int, nargs="+", default=list(switches.SEEDS))
+    sws.add_argument("--label", default="switches")
+    sws.add_argument("--out", type=Path, default=None)
+
+    sws_summ = sub.add_parser("switches-summary", help="markdown tables of a switches file")
+    sws_summ.add_argument("file", type=Path)
+
     a = p.parse_args()
     if a.cmd == "run":
         sizes = [parse_size(s) for s in a.frames]
@@ -254,6 +279,12 @@ def main() -> None:
         print(light_port.summarize(out))
     elif a.cmd == "light-port-summary":
         print(light_port.summarize(a.file))
+    elif a.cmd == "switches":
+        out = switches.run_switches(a.switch, a.duration, tuple(a.seeds), a.label, a.out)
+        print(f"results written to {out}")
+        print(switches.summarize(out))
+    elif a.cmd == "switches-summary":
+        print(switches.summarize(a.file))
     elif a.cmd == "batch":
         frames = parse_size(a.frames)
         r = run_batch(a.scenario, frames, a.metrics, a.runs, a.jobs, a.timeout, a.seed, a.backend)

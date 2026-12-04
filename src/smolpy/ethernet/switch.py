@@ -109,6 +109,10 @@ class Switch(Node):
     ingress unit, marks at the entry of the state the refused port and each
     port holding more; in the state a marked port is refused and an unmarked
     one admitted if its frame fits, or else marked.
+
+    fit_min, in bytes, admits a frame only if a frame of max(its size,
+    fit_min) would fit, on every account of the switch; the frame then takes
+    only its own room (ADR-0018). fit_min=1518 is room for the largest frame.
     """
 
     def __init__(
@@ -131,6 +135,7 @@ class Switch(Node):
         ingress_pool_count: PoolCount | None = None,
         ingress_alpha: float | None = None,
         ingress_mark: Limit | None = None,
+        fit_min: int | None = None,
     ) -> None:
         super().__init__(name)
         self.ports = ports
@@ -150,6 +155,7 @@ class Switch(Node):
         self.ingress_pool_count = ingress_pool_count
         self.ingress_alpha = ingress_alpha
         self.ingress_mark = ingress_mark
+        self.fit_min = fit_min
         check_node(self.to_spec())
 
     def to_spec(self) -> SwitchNode:
@@ -182,6 +188,7 @@ class Switch(Node):
             self.ingress_pool_count,
             _alpha(self.ingress_alpha),
             _resume(self.name, "ingress_mark", scope, self.ingress_mark),
+            self.fit_min,
         )
 
 

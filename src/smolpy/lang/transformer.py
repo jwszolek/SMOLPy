@@ -94,6 +94,11 @@ def _ms(raw: Any) -> Any:
     return float(raw) if isinstance(raw, int) and not isinstance(raw, bool) else raw
 
 
+def _phase(kw: dict[str, Any]) -> Any:
+    """``phase=zero|random`` (ADR-0018); anything else is left for validation."""
+    return str(kw["phase"]) if "phase" in kw else None
+
+
 def _require(kwargs: dict[str, Any], key: str, *, file: str, line: int, stmt: str) -> Any:
     if key not in kwargs:
         raise SMOLSyntaxError(file, line, f"'{stmt}' is missing required argument '{key}'")
@@ -166,6 +171,7 @@ class _SmolTransformer(Transformer):
             ),
             ingress_alpha=kw.get("ingress_alpha"),
             ingress_mark=_limit(kw["ingress_mark"]) if "ingress_mark" in kw else None,
+            fit_min=_bytes(kw["fit_min"]) if "fit_min" in kw else None,
         )
 
     def mqtt_broker_decl(self, meta: Any, children: list) -> MqttBrokerDecl:
@@ -223,6 +229,7 @@ class _SmolTransformer(Transformer):
             line=meta.line,
             batch=str(kw.get("batch", "1")),
             priority=int(kw.get("priority", 0)),
+            phase=_phase(kw),
         )
 
     def publish_decl(self, meta: Any, children: list) -> PublishDecl:
@@ -237,6 +244,7 @@ class _SmolTransformer(Transformer):
             qos=int(kw.get("qos", 0)),
             delay_ms=float(kw.get("delay", 0.0)),
             line=meta.line,
+            phase=_phase(kw),
         )
 
     def route_decl(self, meta: Any, children: list) -> RouteDecl:
@@ -264,6 +272,7 @@ class _SmolTransformer(Transformer):
             outstanding=_outstanding(kw["outstanding"]) if "outstanding" in kw else None,
             timeout_ms=_ms(kw["timeout"]) if "timeout" in kw else None,
             line=meta.line,
+            phase=_phase(kw),
         )
 
     def control_decl(self, meta: Any, children: list) -> ControlDecl:
