@@ -170,6 +170,7 @@ class Network:
         ingress_pool_count: PoolCount | None = None,
         ingress_alpha: float | None = None,
         ingress_mark: Limit | None = None,
+        fit_min: int | None = None,
     ) -> Switch:
         node = Switch(
             name,
@@ -190,6 +191,7 @@ class Network:
             ingress_pool_count=ingress_pool_count,
             ingress_alpha=ingress_alpha,
             ingress_mark=ingress_mark,
+            fit_min=fit_min,
         )
         self._register(node)
         return node
@@ -300,6 +302,7 @@ class Network:
                         m.payload_bytes,
                         m.qos,
                         m.delay_ms,
+                        m.phase,
                     )
                     for m in node.mqtt_specs
                 )
@@ -313,6 +316,7 @@ class Network:
                         p.delay_ms,
                         p.outstanding,
                         p.timeout_ms,
+                        p.phase,
                     )
                     for p in node.modbus_specs
                 )

@@ -127,6 +127,17 @@ sw = net.switch(
 - **`ingress_mark=Cells(n)`:** at the entry of the state the refused port, and each port holding more than n, are marked. In the state a marked port is refused, even within its reserve; an unmarked one is admitted if its frame fits, with α, or is marked at its first misfit. The marks last until the state ends. Without a mark, the state admits a frame only within its reserve.
 - **Rules.** Each needs `ingress_drop="switch"` and `ingress_drain_count="net"`; `ingress_pool_count` and `ingress_alpha` need `pool`.
 - **With one sender,** without α, the results are ADR-0016's. With α the sender's limit moves: it holds at most `⌊(α(P + R) + R − u)/(1 + α)⌋` before a frame of u beyond its reserve, 769 cells for the values above.
+**Room for a larger frame** ([ADR-0018](adr/0018-three-switches.md), Part 1). A switch that admits a frame only if the largest frame would fit:
+
+```python
+sw = net.switch("sw", ports=5, cell=256, buffer=Cells(64), fit_min=1_518)
+```
+
+- **`fit_min`,** in bytes: a frame fits an account only if a frame of `max(size, fit_min)` bytes would. The cap, the reserve, the pool and α are tested for the larger frame, on every account of the switch, egress and ingress. An admitted frame takes only its own room.
+- **So small frames lose as large ones do** where the buffer is nearly full: with cells of 256 B a 64 B frame needs 6 free cells, not 1.
+- **Rules.** A whole number of bytes, at least 1, on a switch with a limit in bytes or cells: on limits in frames it would change nothing.
+- **In the switch's drop state**, the admission within a reserve (ADR-0016) is not a fit and is unchanged; the admission of an unmarked port (ADR-0017) is a fit, and needs the room.
+- The three switches calibrated on a testbed are in [Switch profiles](switch-profiles.md).
 - **On loss there is no retransmission** on SimPy and Rust. A poll whose request or response is lost stays unanswered (`modbus_unanswered`), or times out with `outstanding=1` and a timeout (below). On ns-3, Modbus and MQTT run over TCP, which retransmits ([Execution backends](backends.md#bounded-switch-buffers)).
 
 ## Traffic
@@ -153,6 +164,8 @@ plc.polls(slave, register=40001, count=10, rate=1.0)
 plc.polls(slave, register=30001, count=5, rate=2.0, delay_ms=500)
 # ...waiting for each response, with a timeout of 1 s
 plc.polls(meter, register=0, count=10, rate=100, outstanding=1, timeout_ms=1_000)
+# ...or as a Linux master whose TCP retransmits after 200 ms, at a random phase
+pc.polls(pi, register=0, count=4, rate=10, outstanding=1, timeout_ms=200, phase="random")
 
 # PROFINET RT cyclic I/O (controller ↔ device), 4 ms update time
 plc.controls(device, cycle=4, inputs=32, outputs=16, hold=3)
@@ -171,6 +184,7 @@ plc.controls(device, cycle=4, inputs=32, outputs=16, hold=3)
 | `delay_ms` | float | Simulation time before this flow starts (default 0) |
 | `batch` | int \| str | Group size for `pattern="batch"`: `k`, `"geom:<mean>"`, or `"pareto:<shape>"` (default 1) |
 | `priority` | int | 802.1Q priority (PCP) 0–7 (default 0) |
+| `phase` | str \| None | `"random"`: a constant flow starts a phase per seed after its delay; `"zero"` or `None` (default): at its delay |
 
 ### `publishes()` parameters
 
@@ -182,6 +196,7 @@ plc.controls(device, cycle=4, inputs=32, outputs=16, hold=3)
 | `payload` | int | Payload bytes (default 20) |
 | `qos` | int | 0 = fire-and-forget, 1 = PUBACK acknowledgement |
 | `delay_ms` | float | Simulation time before publishing starts (default 0) |
+| `phase` | str \| None | `"random"` or `"zero"`, as for `sends()` (default `None`, zero) |
 
 ### `polls()` parameters
 
@@ -194,6 +209,9 @@ plc.controls(device, cycle=4, inputs=32, outputs=16, hold=3)
 | `delay_ms` | float | Simulation time before polling starts (default 0) |
 | `outstanding` | int \| None | `1`: at most one request of the pair awaits a response; `None`: unlimited (default) |
 | `timeout_ms` | float \| None | Response timeout, with `outstanding=1` (default `None`: no timeout) |
+| `phase` | str \| None | `"random"` or `"zero"`, as for `sends()` (default `None`, zero) |
+
+**A random phase** ([ADR-0018](adr/0018-three-switches.md), Part 2). Periodic sources that all start at their delay keep the same phases in every seed, and can lock to each other: on one testbed case, polls every 100 ms beside a CBR stream lost their responses in 41.9 % of every seed, against 2 % on the hardware. With `phase="random"` a constant flow, a publish or a poll starts φ ∈ [0, T) after its delay, T its interval. φ comes from the run's seed and the statement's source id alone, the same on every engine; it takes nothing from any random stream, so no other draw moves. `phase="random"` needs `pattern="constant"` on a flow.
 
 **One request in flight** ([ADR-0012](adr/0012-modbus-one-request-in-flight.md)). By default a poll is open loop: a request goes out at every instant of its schedule, whatever happened to the previous one. `outstanding=1` models the usual Modbus TCP master, which waits for each response:
 - **Skipped instants.** An instant that comes while a request is outstanding is skipped and counted in `modbus_skipped`. So is an instant at which the previous request completes. The schedule does not drift.

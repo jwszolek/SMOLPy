@@ -856,6 +856,52 @@ LIGHT_PORT: dict[str, Callable[[], Scenario]] = {
 }
 
 
+def fit_min(
+    name: str,
+    scope: str,
+    *,
+    resume: int | None = None,
+    sizes: tuple[int, int] = (1_518, 200),
+    rates: tuple[float, float] = (700, 2_000),
+    duration: float = 200,
+) -> Scenario:
+    """Room for the largest frame (ADR-0018 Part 1): a heavy constant source
+    of large frames and a light one of small frames into one 10 Mb/s port,
+    cells of 256 B and ``fit_min=1518``. *scope* ``"egress"`` bounds the
+    port's queue at 64 cells, as the XB005's, with an optional *resume*
+    level, as the Phoenix's; ``"pool"`` bounds an ingress pool of 64 cells.
+    A small frame is refused while fewer than 6 cells are free."""
+    net = Network(name)
+    limits: dict = (
+        {"buffer": Cells(64), "resume": None if resume is None else Cells(resume)}
+        if scope == "egress"
+        else {"pool": Cells(64)}
+    )
+    sw = net.switch("sw", ports=3, cell=256, fit_min=1_518, mac_table="topology", **limits)
+    sink = net.adapter("sink", ip="10.0.0.99")
+    for i, (rate, size, length) in enumerate(zip(rates, sizes, (2, 77), strict=True)):
+        source = net.adapter(f"s{i}", ip=f"10.0.0.{i + 1}")
+        net.link(source, sw, speed=100, length=length)
+        source.sends(sink, rate=rate, size=size)
+    net.link(sink, sw, speed=10, length=2)
+    kind = "egress" if scope == "egress" else "ingress"
+    for metric in (f"{kind}_drops_total", f"{kind}_drop_episodes_total", "queue_depth"):
+        net.observe(metric, on=sw, every=1)
+    net.observe("frames_received", on=sink, every=1)
+    net.observe("latency", on=sink, every=1)
+    return net.to_scenario(duration=duration)
+
+
+FIT_MIN: dict[str, Callable[[], Scenario]] = {
+    # a small frame refused for lack of room for a large one, at the egress
+    "fit-min-egress": lambda: fit_min("fit-min-egress", "egress"),
+    # the same on an ingress pool
+    "fit-min-pool": lambda: fit_min("fit-min-pool", "pool"),
+    # and with a resume level: a refusal by the rule enters the drop state
+    "fit-min-resume": lambda: fit_min("fit-min-resume", "egress", resume=32),
+}
+
+
 def random_load() -> Scenario:
     """Poisson and bursty traffic with IMIX sizes into one server port, at
     about 40 % of its link."""
@@ -948,6 +994,8 @@ DETERMINISTIC: dict[str, Callable[[], Scenario]] = {
     "drain-net-flood": lambda: flood_full_pool("switch", "net"),
     # ADR-0017 Part 2: the protection of a light port
     **LIGHT_PORT,
+    # ADR-0018 Part 1: room for the largest frame
+    **FIT_MIN,
 }
 STOCHASTIC: dict[str, Callable[[], Scenario]] = {
     "random-load": random_load,

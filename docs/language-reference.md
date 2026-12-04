@@ -39,7 +39,7 @@ adapter <name> ip=<ip> [mac=<mac>]
 ### `switch` — Layer-2 switch
 
 ```
-switch <name> ports=<n> [mode=store-and-forward|cut-through] [qos=strict|fifo] [mac_table=learning|topology] [buffer=<limit>] [ingress_buffer=<limit>] [cell=<bytes>] [resume=<limit>] [ingress_resume=<limit>] [pool=<limit>] [ingress_reserve=<limit>] [ingress_drain=<limit>] [ingress_drop=port|switch] [ingress_drain_count=freed|net] [ingress_pool_count=excess|total] [ingress_alpha=<α>] [ingress_mark=<limit>]
+switch <name> ports=<n> [mode=store-and-forward|cut-through] [qos=strict|fifo] [mac_table=learning|topology] [buffer=<limit>] [ingress_buffer=<limit>] [cell=<bytes>] [resume=<limit>] [ingress_resume=<limit>] [pool=<limit>] [ingress_reserve=<limit>] [ingress_drain=<limit>] [ingress_drop=port|switch] [ingress_drain_count=freed|net] [ingress_pool_count=excess|total] [ingress_alpha=<α>] [ingress_mark=<limit>] [fit_min=<bytes>]
 ```
 
 `mode` defaults to `store-and-forward`. `qos` defaults to `strict` (egress queues serve 802.1Q priorities strictly); `fifo` ignores frame priorities on this switch. `mac_table` defaults to `learning`, where the switch learns addresses and floods unknown destinations. `topology` starts it with the port towards every end station already known.
@@ -69,7 +69,11 @@ switch sw ports=8 cell=128 pool=716cells ingress_reserve=54cells ingress_drain=7
 switch sw ports=8 cell=128 pool=710cells ingress_reserve=60cells ingress_drain=72cells ingress_drop=switch
 switch sw ports=8 cell=128 pool=710cells ingress_reserve=60cells ingress_drain=72cells ingress_drop=switch ingress_drain_count=net
 switch sw ports=8 cell=128 pool=740cells ingress_reserve=60cells ingress_drain=72cells ingress_drop=switch ingress_drain_count=net ingress_pool_count=total ingress_alpha=24 ingress_mark=204cells
+switch sw ports=5 cell=256 buffer=64cells fit_min=1518
+switch sw ports=4 cell=256 buffer=256cells resume=128cells
 ```
+
+The last three are the LS108GP, the Siemens SCALANCE XB005 and the Phoenix FL SWITCH SMCS 4TX-PN, as calibrated on a testbed ([Switch profiles](switch-profiles.md)).
 
 **A shared pool** ([ADR-0015](adr/0015-shared-pool-and-drain-resume.md)):
 - **`pool`** is a buffer shared by all the ports of the switch. Each port fills its own **`ingress_reserve`** first, and the pool beyond it.
@@ -100,6 +104,12 @@ switch sw ports=8 cell=128 pool=740cells ingress_reserve=60cells ingress_drain=7
 - **Rules:** `ingress_pool_count` and `ingress_alpha` need `pool`.
 - **With one sender** and no `ingress_alpha`, the results are ADR-0016's. With `ingress_alpha` the sender holds at most `⌊(α·(P + R) + R − u)/(1 + α)⌋` units before a frame of u beyond its reserve. That is 769 cells for the LS108GP's α = 24, P = 740 and R = 60, so 780 cells after a frame of 12.
 
+**Room for a larger frame** ([ADR-0018](adr/0018-three-switches.md), Part 1). `fit_min=<bytes>` admits a frame only if a frame of max(its size, `fit_min`) bytes would fit:
+- **The test** covers everything a fit tests, on every account of the switch: an egress or ingress cap, the reserve and the pool, and α. A frame admitted is still charged by its own size.
+- **Units.** In cells it is ⌈`fit_min` / `cell`⌉ cells, so `cell=256 fit_min=1518` asks for 6 free cells even for a 64 B frame. In bytes it is `fit_min`. A switch whose every limit is in frames rejects it, as it would change nothing.
+- **In the switch's drop state**, ADR-0016's admission within a reserve is not a fit and is unchanged; ADR-0017's admission of an unmarked port is a fit, and needs the room.
+- **With every frame at least `fit_min`** nothing changes. A switch that allocates its buffer before it knows a frame's length behaves so: the XB005 admits a frame only with room for one of 1518 B.
+
 ### `mqtt_broker` — MQTT message broker
 
 ```
@@ -127,20 +137,26 @@ link <a> -- <b> speed=<mbps> length=<metres>
 ### `flow` — Ethernet traffic (end station → end station)
 
 ```
-flow <src> -> <dst> rate=<fps> [size=<bytes>|imix] [pattern=constant|poisson|bursty|batch] [batch=<k>|geom:<mean>|pareto:<shape>] [delay=<ms>] [priority=<0-7>]
+flow <src> -> <dst> rate=<fps> [size=<bytes>|imix] [pattern=constant|poisson|bursty|batch] [batch=<k>|geom:<mean>|pareto:<shape>] [delay=<ms>] [priority=<0-7>] [phase=zero|random]
 ```
 
 `<src>` and `<dst>` are any two end stations: adapters, Modbus slaves, MQTT brokers or PROFINET devices ([ADR-0013](adr/0013-ingress-buffer-accounting.md)). So a host that serves Modbus and streams data is one `modbus_slave` with a `flow`. A station other than an adapter ignores the frames it receives.
 
 `size` is the Ethernet frame in bytes, FCS included, at least `64` ([Model Semantics §2](model-semantics.md#2-frames)). It defaults to `512`, `pattern` to `constant`, `delay` to `0`, `priority` (802.1Q PCP) to `0`. `batch` (default `1`) sets the group size of the `batch` pattern, in which groups of frames arrive together at Poisson instants while `rate` stays the average frames/s.
 
+**`phase`** ([ADR-0018](adr/0018-three-switches.md), Part 2), on a `constant` flow, a `publish` and a `poll`:
+- **`zero`,** the default: the first frame goes out one interval after `delay`.
+- **`random`:** the source starts a phase φ ∈ [0, T) later, T its interval rounded to ns. φ is drawn from the run's seed and the statement's source id alone ([Model Semantics §6](model-semantics.md#6-traffic-sources)), so it is the same on every engine, takes nothing from any random stream, and changes with the seed.
+- **Why.** Periodic sources at phase 0 lock to each other: the same instants in every seed, where real devices start at random. With `phase=random` the seeds sample the phases.
+- **Rules:** a random pattern has no phase, so `phase=random` needs `pattern=constant`.
+
 ### `publish` — MQTT PUBLISH (Adapter → MQTTBroker)
 
 ```
-publish <src> -> <broker> topic="<topic>" [rate=<msgs/s>] [payload=<bytes>] [qos=0|1] [delay=<ms>]
+publish <src> -> <broker> topic="<topic>" [rate=<msgs/s>] [payload=<bytes>] [qos=0|1] [delay=<ms>] [phase=zero|random]
 ```
 
-`rate` defaults to `1.0`, `payload` to `20`, `qos` to `0`, `delay` to `0`.
+`rate` defaults to `1.0`, `payload` to `20`, `qos` to `0`, `delay` to `0`, `phase` to `zero` (as a flow's).
 
 ### `route` — MQTT topic subscription
 
@@ -153,10 +169,10 @@ Must appear before the corresponding `publish` statement is simulated (declarati
 ### `poll` — Modbus TCP poll (Adapter master → ModbusSlave)
 
 ```
-poll <master> -> <slave> register=<addr> count=<n> [rate=<polls/s>] [delay=<ms>] [outstanding=1|unlimited] [timeout=<ms>]
+poll <master> -> <slave> register=<addr> count=<n> [rate=<polls/s>] [delay=<ms>] [outstanding=1|unlimited] [timeout=<ms>] [phase=zero|random]
 ```
 
-`rate` defaults to `1.0`, `delay` to `0`.
+`rate` defaults to `1.0`, `delay` to `0`, `phase` to `zero` (as a flow's).
 
 `outstanding` sets how many requests of the pair may await a response ([ADR-0012](adr/0012-modbus-one-request-in-flight.md)). It defaults to `unlimited`: a request goes out at every poll instant, whatever happened to the previous one.
 
@@ -168,7 +184,10 @@ poll <master> -> <slave> register=<addr> count=<n> [rate=<polls/s>] [delay=<ms>]
 
 ```
 poll plc -> meter register=0 count=10 rate=100 outstanding=1 timeout=1000
+poll pc -> pi register=0 count=4 rate=10 outstanding=1 timeout=200 phase=random
 ```
+
+**Standing in for TCP.** SimPy and Rust have no transport layer, so a lost response is not retransmitted. A Linux master's TCP retransmits it after its minimum RTO, 200 ms, and the next polls follow. `timeout=200` stands in for that ([ADR-0018](adr/0018-three-switches.md) §5); a longer timeout silences the pair for longer than the hardware does.
 
 ### `control` — PROFINET RT cyclic I/O (Adapter controller → ProfinetDevice)
 

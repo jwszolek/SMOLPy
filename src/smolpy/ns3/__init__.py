@@ -47,7 +47,7 @@ from smolpy.model.frames import (
     mqtt_publish_message_bytes,
     pn_frame_size,
 )
-from smolpy.model.streams import source_ids, stream_seed
+from smolpy.model.streams import source_ids, start_ns, stream_seed
 
 if TYPE_CHECKING:
     from smolpy.core.network import SimulationResult
@@ -58,8 +58,10 @@ if TYPE_CHECKING:
 # 6: a shared pool, reserves and drains (ADR-0015);
 # 7: the scope of the ingress drop state (ADR-0016);
 # 8: the count of the drain of the switch's drop state (ADR-0017);
-# 9: the pool's count, the dynamic threshold and the mark (ADR-0017 Part 2)
-FORMAT_VERSION = 9
+# 9: the pool's count, the dynamic threshold and the mark (ADR-0017 Part 2);
+# 10: room for a larger frame, fit_min (ADR-0018; a source's phase is added
+# to its delay here, so it needs no field)
+FORMAT_VERSION = 10
 UDP_IP_BYTES = 8 + 20
 ETHERNET_BYTES = 14 + 4  # header and FCS
 PROGRAM = "smol-ns3"
@@ -298,7 +300,7 @@ def lower(scenario: model.Scenario, tcp: TcpSettings | None = None) -> tuple[str
                 f" {1 if n.ingress_drain_count == 'net' else 0}"
                 f" {1 if n.ingress_pool_count == 'total' else 0}"
                 f" {0 if n.ingress_alpha is None else repr(float(n.ingress_alpha))}"
-                f" {n.ingress_mark or 0}"
+                f" {n.ingress_mark or 0} {n.fit_min or 0}"
             )
         else:
             lines.append(f"adapter {n.mac} {n.ip}")  # a station, with IPv4
@@ -348,9 +350,9 @@ def lower(scenario: model.Scenario, tcp: TcpSettings | None = None) -> tuple[str
             lines.append(f"connect {index[client]} {index[server]} {port}")
         return connections[client, server]
 
-    def periodic(rate: float, delay_ms: float) -> str:
-        num, den = _ratio(tb.interval_ns(rate))
-        return f"{tb.ms_to_ns(delay_ms)} {num} {den}"
+    def periodic(t: model.Poll | model.Publish, source_id: str) -> str:
+        num, den = _ratio(tb.interval_ns(t.rate))
+        return f"{start_ns(t, scenario.run.seed, source_id)} {num} {den}"  # type: ignore[union-attr]
 
     # PROFINET ARs first, by controller in node order, as the reference engine
     # starts them: their first frames are sent at the start of the run
@@ -372,7 +374,7 @@ def lower(scenario: model.Scenario, tcp: TcpSettings | None = None) -> tuple[str
                 timeout = 0 if t.timeout_ms is None else tb.ms_to_ns(t.timeout_ms)  # 0: none
                 lines.append(
                     f"poll {c} {MODBUS_REQUEST_MESSAGE_BYTES} {response}"
-                    f" {periodic(t.rate, t.delay_ms)} {t.outstanding or 0} {timeout}"
+                    f" {periodic(t, source_id)} {t.outstanding or 0} {timeout}"
                 )
             continue
         if isinstance(t, model.Publish):
@@ -380,9 +382,7 @@ def lower(scenario: model.Scenario, tcp: TcpSettings | None = None) -> tuple[str
                 c = connection(t.source, t.broker, MQTT_PORT)
                 topic = topics.setdefault(t.topic, len(topics))
                 message = mqtt_publish_message_bytes(t.topic, t.payload, t.qos)
-                lines.append(
-                    f"publish {c} {message} {t.qos} {topic} {periodic(t.rate, t.delay_ms)}"
-                )
+                lines.append(f"publish {c} {message} {t.qos} {topic} {periodic(t, source_id)}")
             continue
         if isinstance(t, model.Route):
             topic = topics.setdefault(t.topic, len(topics))
@@ -398,7 +398,7 @@ def lower(scenario: model.Scenario, tcp: TcpSettings | None = None) -> tuple[str
             continue
         dst = nodes[t.destination]
         assert not isinstance(dst, model.SwitchNode)  # any end station (ADR-0013)
-        delay_ns = tb.ms_to_ns(t.delay_ms)
+        delay_ns = start_ns(t, scenario.run.seed, source_id)  # its phase too (ADR-0018)
         ends = f"{index[t.source]} {dst.ip}"
         if t.pattern == "constant" and isinstance(t.size, int):
             num, den = _ratio(tb.interval_ns(t.rate))

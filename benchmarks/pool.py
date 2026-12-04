@@ -49,10 +49,14 @@ from smolpy import Cells, Network, backends
 from smolpy.model import Scenario
 from smolpy.model import timebase as tb
 from smolpy.model.frames import WIRE_OVERHEAD_BYTES
+from smolpy.model.scenario import Phase
 
 DATA = cells.DATA
 CELL = 128
 FRAME = 1_518
+# the testbed's poll timeout: Linux's TCP_RTO_MIN, after which TCP
+# retransmits a lost response, at about 215 ms on the hardware (ADR-0018)
+TIMEOUT_MS = 200
 FIRST = (710, 30, 72)  # P, R, D in cells: ADR-0015's first estimates
 L_GRID = tuple(range(730, 801, 10))
 D_GRID = (36, 48, 60, 72, 84, 96)
@@ -396,9 +400,19 @@ def testbed(
     poll_ms: float = 10,
     registers: int = 10,
     waveshare: bool = True,
+    *,
+    pi_mbps: float = 1_000,
+    timeout_ms: float = TIMEOUT_MS,
+    phase: Phase = "random",
 ) -> Scenario:
     """The testbed: each Pi a Modbus slave with its flows (rate, size,
-    pattern), the Waveshare, and the laptop polling them."""
+    pattern), the Waveshare, and the laptop polling them.
+
+    The Pis and the Waveshare are linked at *pi_mbps*: 1 000 Mb/s on the
+    LS108GP, 100 on the XB005 and the Phoenix. The polls time out after
+    *timeout_ms*, Linux's minimum RTO, where TCP retransmits a lost
+    response, and the polls and constant flows start at a random *phase*
+    per seed, as the hardware's sources do (ADR-0018 Part 2)."""
     net = Network("LS108GP")
     sw = net.switch("sw", ports=2 + len(pis), **kw)
     nodes = [
@@ -407,14 +421,16 @@ def testbed(
     ws = net.modbus_slave("waveshare", ip="10.0.0.9", unit_id=1) if waveshare else None
     laptop = net.adapter("laptop", ip="10.0.0.100")
     for node in nodes:
-        net.link(node, sw, speed=1_000, length=2)
+        net.link(node, sw, speed=pi_mbps, length=2)
     if ws is not None:
-        net.link(ws, sw, speed=1_000, length=2)
+        net.link(ws, sw, speed=pi_mbps, length=2)
     net.link(laptop, sw, speed=laptop_mbps, length=2)
     for node, flows in zip(nodes, pis, strict=True):
         for rate, size, pattern in flows:
             if pattern.startswith("batch"):
                 node.sends(laptop, rate=rate, size=size, pattern="batch", batch=int(pattern[5:]))
+            elif pattern == "constant":
+                node.sends(laptop, rate=rate, size=size, pattern=pattern, phase=phase)
             else:
                 node.sends(laptop, rate=rate, size=size, pattern=pattern)
     servers = [(n, 1000 / poll_ms, registers) for n in nodes]
@@ -422,7 +438,15 @@ def testbed(
         servers.append((ws, 50, 1))
     end = duration_ms - 1
     for node, rate, count in servers:
-        laptop.polls(node, register=0, count=count, rate=rate, outstanding=1, timeout_ms=1_000)
+        laptop.polls(
+            node,
+            register=0,
+            count=count,
+            rate=rate,
+            outstanding=1,
+            timeout_ms=timeout_ms,
+            phase=phase,
+        )
         net.observe("modbus_latency", on=node, every=1)
         for m in ("modbus_unanswered", "modbus_skipped", "modbus_timeouts"):
             net.observe(m, on=node, every=end)

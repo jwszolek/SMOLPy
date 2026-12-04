@@ -64,7 +64,9 @@ class Capabilities:
     # scope, a drop state for the whole switch (ADR-0016); "drain_net": the
     # ingress_drain_count, the drain of that state counted net (ADR-0017);
     # "light_port": ingress_pool_count, ingress_alpha and ingress_mark, the
-    # protection of a light port (ADR-0017 Part 2)
+    # protection of a light port (ADR-0017 Part 2); "fit_min": room for a
+    # larger frame, "random_phase": a phase per seed for periodic sources
+    # (ADR-0018)
     features: frozenset[str] = frozenset()
     priorities: bool = True  # 802.1Q priorities above 0 on flows
     half_duplex: bool = False
@@ -108,6 +110,9 @@ _FEATURES = frozenset(
         # ADR-0017
         "drain_net",
         "light_port",
+        # ADR-0018
+        "fit_min",
+        "random_phase",
     }
 )
 
@@ -380,6 +385,8 @@ def check(scenario: Scenario, backend: str = DEFAULT, *, dashboard: bool = False
             or node.ingress_mark is not None
         ) and "light_port" not in caps.features:
             raise unsupported(node, "the protection of a light port", ("nodes", i))
+        if node.fit_min is not None and "fit_min" not in caps.features:
+            raise unsupported(node, "room for a larger frame (fit_min)", ("nodes", i))
     for i, link in enumerate(scenario.links):
         if not link.duplex and not caps.half_duplex:
             raise unsupported(link, "half-duplex links", ("links", i))
@@ -400,6 +407,8 @@ def check(scenario: Scenario, backend: str = DEFAULT, *, dashboard: bool = False
                     raise unsupported(
                         t, "flows from or to a station other than an adapter", ("traffic", i)
                     )
+        if getattr(t, "phase", None) is not None and "random_phase" not in caps.features:
+            raise unsupported(t, "the phase of a periodic source", ("traffic", i))
         if getattr(t, "priority", 0) > 0 and not caps.priorities:
             raise unsupported(t, "802.1Q priorities", ("traffic", i))
     for i, o in enumerate(scenario.observations):

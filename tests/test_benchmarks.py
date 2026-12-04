@@ -496,3 +496,177 @@ def test_light_port_hardware_numbers_of_the_blind_campaign() -> None:
     assert hw["k3000_8800"]["loss"] == pytest.approx([0.0821250, 0.06646])
     assert hw["k5c4000_8400"]["mean_run"][1] is None
     assert len(lp.hardware(lp.CAMPAIGNS[1])) == 44
+
+
+# --- ADR-0018 Part 3: three switches ---
+
+
+def _switch_campaign(root, stagger: bool = False):
+    """A campaign of two cases, each with one run: Pi 1 loses 2 of 200
+    frames and Pi 2 none; a run of the second case has a gap of 1 s."""
+    import array
+
+    d = root / "camp"
+    d.mkdir()
+    (d / "plan.txt").write_text(
+        "# case pi1 pi2 payload pattern\nc1 3000 2000 554 const\nc2 3000 0 1472 poisson\nbroken\n"
+    )
+    if stagger:
+        (d / "STAGGER").write_text("")
+
+    def write(prefix: str, seq: list[int], at: list[int]) -> None:
+        (d / f"{prefix}.seq").write_bytes(array.array("Q", seq).tobytes())
+        (d / f"{prefix}.seq.r").write_bytes(array.array("Q", at).tobytes())
+
+    kept = [q for q in range(200) if q not in (50, 51)]
+    write("c1_r1_pi1", kept, [1_000_000 * i for i in range(len(kept))])
+    write("c1_r1_pi2", list(range(200)), [1_000_000 * i for i in range(200)])
+    write("c2_r1_pi1", list(range(200)), [0] * 100 + [1_000_000_000] * 100)  # a gap of 1 s
+    rtt = "rtt_us\n" + "1000\n" * 990 + "250000\n" * 10
+    (d / "c1_r1_pi1.csv").write_text(rtt)
+    (d / "c1_r1_pi2.csv").write_text("rtt_us\n" + "1000\n" * 10)  # too few polls
+    return d
+
+
+def test_switches_read_a_campaign(tmp_path) -> None:
+    from benchmarks import switches as sw
+
+    _switch_campaign(tmp_path)
+    assert sw.plan("camp", tmp_path) == {
+        "c1": (3_000, 2_000, 554, "const"),
+        "c2": (3_000, 0, 1_472, "poisson"),
+    }
+    hw = sw.hardware("camp", tmp_path)
+    assert hw["c1"]["clean"] == "1/1" and hw["c2"]["clean"] == "0/1"
+    assert hw["c1"]["hw"] == pytest.approx({"pi1": 2 / 200, "pi2": 0.0, "mb1": 0.01})
+    assert hw["c2"]["hw"] == {}
+
+
+def test_switches_profiles_are_the_documented_parameters() -> None:
+    """The XB005 and the Phoenix are egress buffers with their Pis at
+    100 Mb/s; the polls time out after 200 ms and start at a random phase."""
+    from benchmarks import switches as sw
+    from smolpy.model import Flow, Link, Poll, SwitchNode
+
+    sc = sw.scenario(sw.XB005, 10, (3_000, 2_000, 554, "const"), 1, 1_000)
+    (node,) = [n for n in sc.nodes if isinstance(n, SwitchNode)]
+    assert (node.cell_bytes, node.buffer_cells, node.fit_min) == (256, 64, 1_518)
+    assert node.ingress_limit is None and node.pool_limit is None
+    assert sorted(lk.speed_mbps for lk in sc.links if isinstance(lk, Link)) == [10, 100, 100, 100]
+    flows = {
+        (f.source, f.rate, f.size, f.pattern, f.phase) for f in sc.traffic if isinstance(f, Flow)
+    }
+    assert flows == {
+        ("pi1", 3_000, 1_518, "poisson", None),
+        ("pi2", 2_000, 600, "constant", "random"),
+    }
+    polls = {
+        (p.slave, p.rate, p.count, p.timeout_ms, p.phase) for p in sc.traffic if isinstance(p, Poll)
+    }
+    assert polls == {
+        ("pi1", 10, 4, 200, "random"),
+        ("pi2", 10, 4, 200, "random"),
+        ("waveshare", 50, 1, 200, "random"),
+    }
+    sc = sw.scenario(sw.PHOENIX, 100, (3_000, 0, 1_472, "poisson"), 1, 1_000)
+    (node,) = [n for n in sc.nodes if isinstance(n, SwitchNode)]
+    assert (node.cell_bytes, node.buffer_cells, node.buffer_resume) == (256, 256, 128)
+    assert sw.LS108GP.kw is sw.light_port.LS108GP and sw.LS108GP.pi_mbps == 1_000
+
+
+def test_switches_losses_count_the_switch_s_decisions() -> None:
+    from benchmarks import switches as sw
+
+    found = {
+        ("egress", 0, 1_518): [True, False, True, True],
+        ("egress", 1, 600): [True] * 10,
+        ("egress", 0, 86): [True, True, True, False],
+        ("egress", 2, 68): [True],
+        ("ingress", 0, 1_518): [False],
+    }
+    assert sw.losses(found, "egress", (3_000, 2_000, 554, "const"), 100) == {
+        "pi1": 0.25,
+        "pi2": 0.0,
+        "mb1": 0.25,
+        "ws": 0.0,
+    }
+    with pytest.raises(ValueError, match="the size of its responses"):
+        sw.losses(found, "egress", (3_000, 2_000, 40, "const"), 100)  # 86 B frames
+
+
+def test_switches_a_case_runs_on_each_switch() -> None:
+    from benchmarks import switches as sw
+    from smolpy.sim import engine
+
+    admit, enqueue = engine._Account.admit, engine._LinkChannel.enqueue
+    case = (6_000, 6_000, 1_472, "poisson")  # two senders overload the receiver's port
+    xb = sw._job(("xb005", 100, case, 1, 1_000))
+    assert set(xb) == {"pi1", "pi2", "mb1", "mb2", "ws"}
+    assert 0 < xb["pi1"] < 0.5 and 0 < xb["pi2"] < 0.5
+    ls = sw._job(("ls108gp", 100, case, 1, 1_000))
+    assert set(ls) >= {"pi1", "pi2", "mb1", "mb2"} and 0 < ls["pi1"] < 0.5
+    assert (engine._Account.admit, engine._LinkChannel.enqueue) == (admit, enqueue)
+
+
+def test_switches_validate_and_summary(tmp_path, monkeypatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from benchmarks import switches as sw
+
+    _switch_campaign(tmp_path)
+    test = sw.Profile("test", sw.XB005.kw, 100, {"camp": 10})
+    monkeypatch.setitem(sw.PROFILES, "test", test)
+    monkeypatch.setattr(sw, "ProcessPoolExecutor", ThreadPoolExecutor)  # sees the test profile
+    rows = sw.validate("test", (1,), 500, tmp_path, workers=1, log=lambda s: None)
+    assert [(r["case"], r["clean"], len(r["runs"])) for r in rows] == [
+        ("c1", "1/1", 1),
+        ("c2", "0/1", 1),
+    ]
+    assert rows[0]["model"] == rows[0]["runs"][0]
+
+    row = {
+        "campaign": "c",
+        "case": "k",
+        "plan": [6_000, 2_000, 1_472, "const"],
+        "model": {"pi1": 0.03, "pi2": 0.05, "mb1": 0.02, "mb2": 0.04, "ws": 0.01},
+        "hardware": {"pi1": 0.02, "pi2": 0.05, "mb1": 0.01, "mb2": 0.01, "ws": 0.0},
+    }
+    light = {
+        "campaign": "camp",
+        "case": "k",
+        "rates": (6_400, 2_000),
+        "payload": 1_472,
+        "hardware": {"loss": [0.03, 0.002]},
+        "runs": [{"streams": [{"loss": 0.031}, {"loss": 0.003}]}],
+    }
+    doc = {
+        "timeout_ms": 200,
+        "phase": "random",
+        "duration_ms": 60_000,
+        "seeds": [1, 2, 3],
+        "switches": {
+            "xb005": {"name": "XB005", "validation": [row]},
+            "ls108gp": {"name": "LS108GP", "validation": [light]},
+        },
+    }
+    path = tmp_path / "sw.json"
+    path.write_text(json.dumps(doc))
+    text = sw.summarize(path)
+    assert text.startswith(
+        "Polls time out after 200 ms; polls and constant flows start at a random phase;"
+        " 3 seeds × 60 s."
+    )
+    assert "| c | 1 | 0.50 (+0.50) | 2.00 (+2.00) | 2.00 (+2.00) | 1.00 (+1.00) |" in text
+    assert "| **all** | 1 | 0.50 (+0.50) (n = 2) | 2.00 (+2.00) (n = 2)" in text
+    assert "- camp: light-loss MAE 0.100 pp (bias +0.100), 1 cases" in text
+
+
+def test_switches_hardware_numbers_of_the_campaigns() -> None:
+    from benchmarks import switches as sw
+
+    for campaign in ("2026-11-29_xb005_jeden", "2026-12-03_phx_potw10"):
+        if not (sw.DATA / campaign).is_dir():
+            pytest.skip("the testbed's raw data is not here")
+        hw = sw.hardware(campaign)
+        assert set(hw) == set(sw.plan(campaign)) and hw
+        assert all(0 <= x < 1 for case in hw.values() for x in case["hw"].values())

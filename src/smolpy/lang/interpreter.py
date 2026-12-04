@@ -134,6 +134,7 @@ class _Interpreter:
                         ingress_pool_count=d.ingress_pool_count,  # type: ignore[arg-type]
                         ingress_alpha=d.ingress_alpha,
                         ingress_mark=d.ingress_mark,
+                        fit_min=d.fit_min,
                     )
                 elif isinstance(d, smol_ast.MqttBrokerDecl):
                     net.mqtt_broker(d.name, ip=d.ip)
@@ -158,6 +159,7 @@ class _Interpreter:
                         delay_ms=d.delay_ms,
                         batch=d.batch,
                         priority=d.priority,
+                        phase=d.phase,  # type: ignore[arg-type]
                     )
                     lines.statement("flow", src.name, d.line)
                 elif isinstance(d, smol_ast.PublishDecl):
@@ -171,6 +173,7 @@ class _Interpreter:
                         payload=d.payload,
                         qos=d.qos,
                         delay_ms=d.delay_ms,
+                        phase=d.phase,  # type: ignore[arg-type]
                     )
                     lines.statement("publish", src.name, d.line)
                 elif isinstance(d, smol_ast.RouteDecl):
@@ -191,6 +194,7 @@ class _Interpreter:
                         delay_ms=d.delay_ms,
                         outstanding=d.outstanding,  # type: ignore[arg-type]
                         timeout_ms=d.timeout_ms,  # type: ignore[arg-type]
+                        phase=d.phase,  # type: ignore[arg-type]
                     )
                     lines.statement("poll", master.name, d.line)
                 elif isinstance(d, smol_ast.ControlDecl):

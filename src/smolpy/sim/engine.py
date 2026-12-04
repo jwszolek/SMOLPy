@@ -27,7 +27,7 @@ from smolpy.model.frames import (
     mqtt_publish_frame_size,
     pn_frame_size,
 )
-from smolpy.model.streams import source_ids, stream_seed
+from smolpy.model.streams import source_ids, start_ns, stream_seed
 
 if TYPE_CHECKING:
     from smolpy.core.batch import BatchSpec
@@ -214,7 +214,11 @@ class _Account:
     drop state if it holds more than that level; it then refuses every frame
     until a release brings it to the level. It counts its drop episodes, the
     runs of refusals with no admission between them, and its time in the
-    drop state."""
+    drop state.
+
+    With *fit_min*, in bytes, a frame fits only if a frame of max(its size,
+    *fit_min*) would: the test is for the larger frame, the charge for its
+    own (ADR-0018)."""
 
     __slots__ = (
         "limit",
@@ -232,6 +236,7 @@ class _Account:
         "drain",
         "drain_start",
         "marked",
+        "fit_min",
     )
 
     def __init__(
@@ -243,6 +248,7 @@ class _Account:
         resume: int | None = None,
         switch: _Ingress | None = None,
         drain: int | None = None,
+        fit_min: int | None = None,
     ) -> None:
         self.limit = limit  # None: no cap of its own, only the switch's pool
         self.unit = unit
@@ -261,6 +267,7 @@ class _Account:
         self.drain = drain
         self.drain_start = 0
         self.marked = False  # refused in the switch's drop state (ADR-0017)
+        self.fit_min = fit_min or 0  # room for a frame of this size (ADR-0018)
 
     def units(self, size: int) -> int:
         """What a frame of *size* bytes takes of the account."""
@@ -273,8 +280,9 @@ class _Account:
     def fits(self, size: int) -> bool:
         """Whether a frame fits outside a drop state: its cap, then its
         reserve or the pool (ADR-0015), and with a dynamic threshold, beyond
-        its reserve, at most R + α·(P − pool use) held after it (ADR-0017)."""
-        u = self.units(size)
+        its reserve, at most R + α·(P − pool use) held after it (ADR-0017);
+        each for a frame of at least fit_min bytes (ADR-0018)."""
+        u = self.units(max(size, self.fit_min))
         if self.limit is not None and self.held + u > self.limit:
             return False
         sw = self.switch
@@ -1269,6 +1277,10 @@ def run_simulation(
     def rng(t: model.TrafficSpec) -> random.Random:
         return random.Random(stream_seed(run_seed, stream[id(t)]))
 
+    def start(t: model.Flow | model.Poll | model.Publish) -> int:
+        """Its delay, and its phase (ADR-0018), in ns."""
+        return start_ns(t, run_seed, stream[id(t)])
+
     # Traffic statements, grouped by the node that runs them, in scenario order.
     sourced: dict[str, list[model.TrafficSpec]] = defaultdict(list)
     for t in scenario.traffic:
@@ -1307,7 +1319,9 @@ def run_simulation(
             limit = node.egress_limit
             if limit is None:
                 return None
-            return _Account(limit[0], limit[1], env, node.cell_bytes, node.buffer_resume)
+            return _Account(
+                limit[0], limit[1], env, node.cell_bytes, node.buffer_resume, fit_min=node.fit_min
+            )
         cap = node.ingress_limit
         return _Account(
             None if cap is None else cap[0],
@@ -1318,6 +1332,7 @@ def run_simulation(
             ingress_of[node.name],
             # with a switch-wide drop state the ports have none of their own
             None if node.ingress_drop == "switch" else node.ingress_drain,
+            node.fit_min,
         )
 
     def _egress(node: model.NodeSpec) -> _Account | None:
@@ -1429,7 +1444,7 @@ def run_simulation(
                         spec.pattern,
                         ch,
                         rng(spec),
-                        delay_ns=tb.ms_to_ns(spec.delay_ms),
+                        delay_ns=start(spec),
                         batch=spec.batch,
                         priority=spec.priority,
                     )
@@ -1500,7 +1515,7 @@ def run_simulation(
                                 mqtt_publish_frame_size(spec.topic, spec.payload, spec.qos),
                                 spec.qos,
                                 ch,
-                                delay_ns=tb.ms_to_ns(spec.delay_ms),
+                                delay_ns=start(spec),
                             )
                         )
                 for spec in specs:
@@ -1527,7 +1542,7 @@ def run_simulation(
                                 ch,
                                 counters,
                                 polled[slave.mac],
-                                delay_ns=tb.ms_to_ns(spec.delay_ms),
+                                delay_ns=start(spec),
                                 transaction=transaction,
                             )
                         )

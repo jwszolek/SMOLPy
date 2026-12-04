@@ -62,6 +62,9 @@ pub enum NodeKind {
         pool_total: bool,
         alpha: Option<f64>,
         mark: Option<u64>,
+        /// room for a frame of this many bytes: a frame fits an account
+        /// only if a frame of max(its size, `fit_min`) would (ADR-0018)
+        fit_min: Option<u64>,
     },
 }
 
@@ -112,6 +115,8 @@ pub struct Flow {
     pub pattern: Pattern,
     pub delay_ms: Q,
     pub priority: u8,
+    /// `phase: "random"`: a phase per seed after the delay (ADR-0018)
+    pub random_phase: bool,
 }
 
 /// Modbus TCP polling (FC 03): `count` registers at `rate` polls per second.
@@ -126,6 +131,8 @@ pub struct Poll {
     pub one_in_flight: bool,
     /// the master's response timeout, with one request in flight
     pub timeout_ms: Option<Q>,
+    /// `phase: "random"` (ADR-0018)
+    pub random_phase: bool,
 }
 
 /// MQTT PUBLISH messages to a broker at `rate` messages per second.
@@ -138,6 +145,8 @@ pub struct Publish {
     pub payload: u64,
     pub qos: u8,
     pub delay_ms: Q,
+    /// `phase: "random"` (ADR-0018)
+    pub random_phase: bool,
 }
 
 /// A broker's fan-out of one topic to its subscribers.
@@ -320,6 +329,9 @@ pub const CAPABILITIES: Capabilities = Capabilities {
         // ADR-0017
         "drain_net",
         "light_port",
+        // ADR-0018
+        "fit_min",
+        "random_phase",
     ],
     notes: &[],
 };
@@ -587,6 +599,7 @@ fn parse_node(value: Value, i: usize) -> Res<Node> {
             let reserve = take("ingress_reserve", false)?;
             let drain = take("ingress_drain", false)?;
             let mark = take("ingress_mark", false)?;
+            let fit_min = take("fit_min", false)?;
             let scope = f
                 .take_or("ingress_drop")
                 .map(|v| v.as_str().unwrap_or("?").to_string());
@@ -687,6 +700,12 @@ fn parse_node(value: Value, i: usize) -> Res<Node> {
                     "switch {name}: ingress_pool_count and ingress_alpha need pool"
                 ));
             }
+            let frames = |l: Option<Limit>| matches!(l, None | Some(Limit::Frames(_)));
+            if fit_min.is_some() && frames(buffer) && frames(ingress) && frames(pool) {
+                return Err(format!(
+                    "switch {name}: fit_min needs a limit in bytes or cells"
+                ));
+            }
             NodeKind::Switch {
                 fifo,
                 topology,
@@ -703,6 +722,7 @@ fn parse_node(value: Value, i: usize) -> Res<Node> {
                 pool_total,
                 alpha,
                 mark,
+                fit_min,
             }
         }
         "modbus_slave" => {
@@ -768,6 +788,7 @@ fn parse_traffic(value: Value, i: usize) -> Res<Traffic> {
             if timeout_ms.is_some() && !one_in_flight {
                 return Err("poll: timeout_ms needs outstanding 1".to_string());
             }
+            let random_phase = phase(&mut f, "poll")?;
             f.done()?;
             Ok(Traffic::Poll(Poll {
                 source,
@@ -777,6 +798,7 @@ fn parse_traffic(value: Value, i: usize) -> Res<Traffic> {
                 delay_ms,
                 one_in_flight,
                 timeout_ms,
+                random_phase,
             }))
         }
         "publish" => {
@@ -795,6 +817,7 @@ fn parse_traffic(value: Value, i: usize) -> Res<Traffic> {
                 None => Q::int(0),
                 Some(v) => number(&v, "publish: delay_ms")?,
             };
+            let random_phase = phase(&mut f, "publish")?;
             f.done()?;
             Ok(Traffic::Publish(Publish {
                 source,
@@ -804,6 +827,7 @@ fn parse_traffic(value: Value, i: usize) -> Res<Traffic> {
                 payload,
                 qos,
                 delay_ms,
+                random_phase,
             }))
         }
         "route" => {
@@ -888,6 +912,10 @@ fn parse_flow(mut f: Fields<'_>) -> Res<Flow> {
         Some(Value::Number(n)) => n.as_u64().filter(|p| *p <= 7).ok_or("flow: priority 0-7")? as u8,
         Some(other) => return Err(format!("flow: invalid priority {other}")),
     };
+    let random_phase = phase(&mut f, "flow")?;
+    if random_phase && pattern != Pattern::Constant {
+        return Err("flow: phase random needs pattern 'constant'".to_string());
+    }
     f.done()?;
     Ok(Flow {
         source,
@@ -897,7 +925,21 @@ fn parse_flow(mut f: Fields<'_>) -> Res<Flow> {
         pattern,
         delay_ms,
         priority,
+        random_phase,
     })
+}
+
+/// A periodic source's `phase` (ADR-0018): `"zero"` or absent is false,
+/// `"random"` true.
+fn phase(f: &mut Fields<'_>, what: &str) -> Res<bool> {
+    match f.take_or("phase") {
+        None | Some(Value::Null) => Ok(false),
+        Some(v) => match v.as_str() {
+            Some("zero") => Ok(false),
+            Some("random") => Ok(true),
+            _ => Err(format!("{what}: unknown phase {v}")),
+        },
+    }
 }
 
 /// `{"kind": "fixed" | "geom" | "pareto", "param": ...}`
@@ -1041,6 +1083,50 @@ mod tests {
         ));
         assert!(no_pool.unwrap_err().contains("need pool"));
         assert!(CAPABILITIES.features.contains(&"light_port"));
+    }
+
+    #[test]
+    fn reads_room_for_a_larger_frame_and_a_phase() {
+        // ADR-0018: fit_min on a switch, phase on a flow
+        let switch =
+            |extra: &str| parse(&B1.replace("\"learning\"", &format!("\"learning\"{extra}")));
+        let cells = switch(", \"cell_bytes\": 256, \"buffer_cells\": 64, \"fit_min\": 1518");
+        assert!(matches!(
+            cells.unwrap().nodes[0].kind,
+            NodeKind::Switch {
+                fit_min: Some(1518),
+                ..
+            }
+        ));
+        assert!(matches!(
+            switch("").unwrap().nodes[0].kind,
+            NodeKind::Switch { fit_min: None, .. }
+        ));
+        for (extra, error) in [
+            (
+                ", \"buffer_frames\": 10, \"fit_min\": 1518",
+                "fit_min needs a limit in bytes",
+            ),
+            (", \"fit_min\": 1518", "fit_min needs a limit in bytes"),
+            (", \"buffer_bytes\": 4000, \"fit_min\": 0", "fit_min 0"),
+        ] {
+            assert!(switch(extra).unwrap_err().contains(error), "{extra}");
+        }
+        let flow =
+            |extra: &str| parse(&B1.replace("\"priority\": 0", &format!("\"priority\": 0{extra}")));
+        assert!(flow(", \"phase\": \"random\"").unwrap().flows[0].random_phase);
+        assert!(!flow(", \"phase\": \"zero\"").unwrap().flows[0].random_phase);
+        assert!(!flow("").unwrap().flows[0].random_phase);
+        assert!(flow(", \"phase\": \"late\"")
+            .unwrap_err()
+            .contains("unknown phase"));
+        let poisson = parse(
+            &B1.replace("\"priority\": 0", "\"priority\": 0, \"phase\": \"random\"")
+                .replace("\"constant\"", "\"poisson\""),
+        );
+        assert!(poisson.unwrap_err().contains("needs pattern 'constant'"));
+        assert!(CAPABILITIES.features.contains(&"fit_min"));
+        assert!(CAPABILITIES.features.contains(&"random_phase"));
     }
 
     #[test]

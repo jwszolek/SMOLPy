@@ -202,13 +202,13 @@ def test_ns3_lowers_them_at_the_end_of_the_switch_line() -> None:
         net = Network("t")
         net.switch("sw", ports=2, **DRAINED, **NET, **kwargs)
         text, _ = ns3.lower(net.to_scenario(duration=1))
-        assert text.splitlines()[0] == "smol-ns3 9"
+        assert text.splitlines()[0] == "smol-ns3 10"
         return next(x for x in text.splitlines() if x.startswith("switch "))
 
-    assert line().endswith(" 120 24 36 1 1 0 0 0")
+    assert line().endswith(" 120 24 36 1 1 0 0 0 0")
     full = line(ingress_pool_count="total", ingress_alpha=24, ingress_mark=Cells(204))
-    assert full.endswith(" 120 24 36 1 1 1 24.0 204")
-    assert line(ingress_alpha=1.25).endswith(" 1 1 0 1.25 0")
+    assert full.endswith(" 120 24 36 1 1 1 24.0 204 0")
+    assert line(ingress_alpha=1.25).endswith(" 1 1 0 1.25 0 0")
 
 
 # --- the rule, on SimPy's accounts ---

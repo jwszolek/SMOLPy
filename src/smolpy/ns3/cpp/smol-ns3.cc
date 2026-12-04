@@ -4,17 +4,17 @@
 // scenario that smolpy.ns3 has lowered to plain lines of integers, with every
 // time already in integer nanoseconds (Model Semantics §1):
 //
-//     smol-ns3 9
+//     smol-ns3 10
 //     duration <ns>
 //     tcp <min RTO ns> <clock granularity ns> <delayed ACK ns> <SYN RTO ns>
 //     adapter <mac> <ipv4>                   nodes, numbered from 0 in order
-//     switch <cell B> <egress limit> <unit> <egress resume> <ingress limit> <unit> <ingress resume> <pool> <reserve> <drain> <scope> <count> <pool count> <alpha> <mark>
+//     switch <cell B> <egress limit> <unit> <egress resume> <ingress limit> <unit> <ingress resume> <pool> <reserve> <drain> <scope> <count> <pool count> <alpha> <mark> <fit_min>
 //            b: bytes, f: frames, c: cells; 0: no limit, -1: no resume; the pool, reserve and
 //            drain in the ingress unit, 0 for none; the scope of the ingress drop state,
 //            0: each port's, 1: the switch's; the count of the switch's drain, 0: freed,
 //            1: net; the count of the pool's use, 0: each port's excess, 1: the total less
 //            one reserve; the dynamic threshold, 0 for none; the mark level in the ingress
-//            unit, 0 for none
+//            unit, 0 for none; room for a frame of fit_min bytes, 0 for none (ADR-0018)
 //     link <a> <b> <speed num> <speed den> <propagation ns> <gap ns> <strict a> <strict b>
 //     static <switch> <mac> <port>          a switch's MAC table at the start
 //     flow <src> <dst ipv4> <udp payload> <priority> <delay ns> <period num> <period den>
@@ -315,15 +315,18 @@ struct Account
     int64_t drain = -1; // ADR-0015; -1: none
     uint64_t drainStart = 0;
     bool marked = false; // refused in the switch's drop state (ADR-0017)
+    uint64_t fitMin = 0; // room for a frame of this many bytes, 0: none (ADR-0018)
 
     uint64_t Unit(uint64_t bytes) const
     {
         return unit == 'f' ? 1 : unit == 'c' ? (bytes + cell - 1) / cell : bytes;
     }
 
+    // Whether a frame fits its cap, tested for a frame of at least fitMin
+    // bytes (ADR-0018).
     bool Fits(uint64_t bytes) const
     {
-        return held + Unit(bytes) <= limit;
+        return held + Unit(std::max(bytes, fitMin)) <= limit;
     }
 
     // Decide a frame: false if it is dropped, by tail drop or the drop state.
@@ -1005,7 +1008,8 @@ class SmolSwitch
 
     // Whether a frame fits outside a drop state: its port's cap, then its
     // reserve or the pool (ADR-0015), and with a dynamic threshold, beyond
-    // its reserve, at most R + alpha (P - pool use) held after it (ADR-0017).
+    // its reserve, at most R + alpha (P - pool use) held after it (ADR-0017);
+    // each for a frame of at least fitMin bytes (ADR-0018).
     bool FitsIngress(uint32_t in, uint64_t bytes) const
     {
         const Account& a = ingress[in];
@@ -1017,7 +1021,7 @@ class SmolSwitch
         {
             return true;
         }
-        uint64_t u = a.Unit(bytes);
+        uint64_t u = a.Unit(std::max(bytes, a.fitMin));
         uint64_t after = a.held + u;
         bool room = pool.total ? after <= pool.reserve || pool.Beyond(held + u) <= pool.limit
                                : pool.Fits(a.held, u);
@@ -1898,9 +1902,9 @@ Run(std::istream& in, std::ostream& out)
 
     std::string word;
     uint32_t version = 0;
-    if (!(in >> word >> version) || word != "smol-ns3" || version != 9)
+    if (!(in >> word >> version) || word != "smol-ns3" || version != 10)
     {
-        Fail("not a smol-ns3 version 9 scenario");
+        Fail("not a smol-ns3 version 10 scenario");
     }
 
     uint64_t durationNs = 0;
@@ -1971,10 +1975,11 @@ Run(std::istream& in, std::ostream& out)
                 int scope;
                 int count = -1;
                 int poolCount = -1;
+                uint64_t fitMin = 0;
                 s >> cell >> sw.egress.limit >> egressUnit >> sw.egress.resume >>
                     sw.ingressLimit.limit >> ingressUnit >> sw.ingressLimit.resume >>
                     sw.pool.limit >> sw.pool.reserve >> drain >> scope >> count >> poolCount >>
-                    sw.alpha >> sw.mark;
+                    sw.alpha >> sw.mark >> fitMin;
                 bool light = poolCount == 1 || sw.alpha != 0 || sw.mark != 0;
                 if ((scope != 0 && (scope != 1 || drain <= 0)) ||
                     (count != 0 && (count != 1 || scope != 1)) ||
@@ -2004,6 +2009,7 @@ Run(std::istream& in, std::ostream& out)
                 {
                     a->unit = unit(a == &sw.egress ? egressUnit : ingressUnit);
                     a->cell = cell;
+                    a->fitMin = fitMin;
                     if (a->resume >= 0 && static_cast<uint64_t>(a->resume) >= a->limit)
                     {
                         Fail("bad switch: " + line);
