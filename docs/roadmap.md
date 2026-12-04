@@ -337,8 +337,8 @@ ns-3 cannot be installed with `pip`, so the backend ships as a container image, 
     - the XB005's pessimism for Modbus among dense UDP, +4 pp on average;
     - PAUSE;
     - TCP retransmission on SimPy and Rust;
-    - the Waveshare's immunity;
-    - the `smolpy-engine-rs` floor, moved in a separate change once the engine is released.
+    - the Waveshare's immunity.
+7. **The `smolpy-engine-rs` floor** is `>=1.18.0`, the release of this ADR.
 
 **Why.** ADR-0011 to ADR-0017 were checked on one switch. The XB005 and the Phoenix were each calibrated on burst tests alone and checked blind on streams. No switch's model carries over to another.
 
