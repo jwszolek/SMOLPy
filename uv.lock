@@ -1598,7 +1598,7 @@ requires-dist = [
     { name = "rich", specifier = ">=13" },
     { name = "ruff", marker = "extra == 'dev'" },
     { name = "simpy", specifier = ">=4.1" },
-    { name = "smolpy-engine-rs", marker = "extra == 'rust'", specifier = ">=1.17.0" },
+    { name = "smolpy-engine-rs", marker = "extra == 'rust'", specifier = ">=1.18.0" },
 ]
 provides-extras = ["dev", "docs", "rust"]
 
@@ -1612,15 +1612,15 @@ docs = [{ name = "mkdocs-material", specifier = ">=9" }]
 
 [[package]]
 name = "smolpy-engine-rs"
-version = "1.17.0"
+version = "1.18.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/90/34/3fe60b66bc7f396acd18f52a41311f1e93bdb0d387fbf2353ab3bd0cdc48/smolpy_engine_rs-1.17.0.tar.gz", hash = "sha256:f33374c1bf30841c6be4fd210572d5031fb6d1947043060cb079f697f4f28445", size = 44403, upload-time = "2026-11-26T14:39:06.43Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a1/38/3dbe7a73d857759e2ae262f14a96f6f2a159e31ba32a825349951c576e89/smolpy_engine_rs-1.18.0.tar.gz", hash = "sha256:1c1291589148bcb37f2ff6a5cd3418284f589ee3c33413a8d38a14a3d9b01764", size = 45869, upload-time = "2026-12-04T07:41:46.195Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/74/b9/70e7d37043eb433c1d37d71e123123f64eac397b86f657c8cd94a4370e6c/smolpy_engine_rs-1.17.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:a4a9c655d6ac255ec4c355dc7a2eebb18f659ddff6b24fde9b25eb607bf522f0", size = 367867, upload-time = "2026-11-26T14:39:01.005Z" },
-    { url = "https://files.pythonhosted.org/packages/8c/13/71cdd9f2c5e78dab886a9f99b3e1fbe716718aaf6f54cd31b734ac8008f0/smolpy_engine_rs-1.17.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:914c5bc6f060ab1ad2cd295401efa926908ba12bd6f6e975087677a52a7a64f4", size = 344354, upload-time = "2026-11-26T14:39:02.176Z" },
-    { url = "https://files.pythonhosted.org/packages/73/92/c93cecab6ac82c2b83463d39e84002cad93e359b802aebc0583cb5459104/smolpy_engine_rs-1.17.0-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a325f18fd8d8c43ac0804bf58ad767714d6998eb466eb5f647a9ff4929d984b0", size = 372686, upload-time = "2026-11-26T14:39:03.167Z" },
-    { url = "https://files.pythonhosted.org/packages/8a/48/26188ed127e99565a684a2e018c05fc8eaa5a307c83e894cf4a6f6a6ed98/smolpy_engine_rs-1.17.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:38b4b02aac4ad15cb7cdf9247d9152e79032fc570ff4f8f89dd24555d8d45e9c", size = 385303, upload-time = "2026-11-26T14:39:04.53Z" },
-    { url = "https://files.pythonhosted.org/packages/49/0e/4e86ab118b2fd39055ea825c53468a0a720da509ac770d08d69843c0588a/smolpy_engine_rs-1.17.0-cp310-abi3-win_amd64.whl", hash = "sha256:de63da9e24fe48ff6c2233583385cff14362bd085791bbadf4b487a6efef5161", size = 286390, upload-time = "2026-11-26T14:39:05.563Z" },
+    { url = "https://files.pythonhosted.org/packages/04/4c/d70d2b2e2e2e605f5f002f13f77eedcb2bd442f3b4a734bb7ee55d9807e6/smolpy_engine_rs-1.18.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:0947ea9f2074cd84cdde8ce035a981c8d5c07233cca76cff5767effb19099c0f", size = 369958, upload-time = "2026-12-04T07:41:40.591Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/90/b02eff17d954b889cd9964210aab43a6b0a95dff9eca7b3c2576d1b899b8/smolpy_engine_rs-1.18.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:fc9d39c6724c753420a4861066430195e7b5868bcada60fb3bd0ad015b7fbbd4", size = 345971, upload-time = "2026-12-04T07:41:41.707Z" },
+    { url = "https://files.pythonhosted.org/packages/eb/19/6da904323becc3de499cded2b69d483cc827a01a1103eb6d043800fa2ca4/smolpy_engine_rs-1.18.0-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:5b424b6d9513572f9ec22173dd72a4475441411644dc387566614a7ae7c91ae0", size = 374384, upload-time = "2026-12-04T07:41:42.818Z" },
+    { url = "https://files.pythonhosted.org/packages/3e/34/a9052f0b3f4957f65dbb03d836cd78f602469298bc11188d922bf95d13d5/smolpy_engine_rs-1.18.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:7b9e0fd9bf3ed2a8ebf79ec835e13e1e28f23677ebf8f62b2213a22ec09ea4e4", size = 387459, upload-time = "2026-12-04T07:41:44.031Z" },
+    { url = "https://files.pythonhosted.org/packages/f6/c1/6241ea755cbfe770ef9110499fa7438740d2859fb494399272755729cc4f/smolpy_engine_rs-1.18.0-cp310-abi3-win_amd64.whl", hash = "sha256:69c236c2502f86b2f5ac31fbbdb897dd2bc1b8073f0412f57b6556393a0486c4", size = 288648, upload-time = "2026-12-04T07:41:45.223Z" },
 ]
 
 [[package]]

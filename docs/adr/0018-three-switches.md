@@ -527,4 +527,4 @@ poll rx -> pi1 register=0 count=4 rate=10 outstanding=1 timeout=200 phase=random
 - **PAUSE (802.3x)** and the sender's queue (`fq_codel`) are a candidate for a later ADR. With PAUSE the XB005 drops nothing, and the heavy sender loses its excess in its own queue.
 - **TCP retransmission on SimPy and Rust** is a candidate too. The poll timeout stands in for it.
 - **The Waveshare's immunity** is not modelled (§6).
-- **The `smolpy-engine-rs` floor** moves to the release that carries Parts 1 and 2, in a separate change.
+- ~~**The `smolpy-engine-rs` floor** moves to the release that carries Parts 1 and 2.~~ Done: `>=1.18.0`. 1.17 refuses `fit_min` and `phase` by its capabilities.
